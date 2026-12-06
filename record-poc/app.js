@@ -16,7 +16,7 @@
   const historyCardFilter = document.createElement("select");
   const detailsOpen = new Map();
   const sectionTabs = {
-    entry: [["round", "１．ラウンド情報"], ["card", "２．カード情報"], ["battle", "３．対戦情報"], ["history", "４．対戦実績"]],
+    entry: [["round", "１．ラウンド情報"], ["card", "２．カード情報"], ["battle", "３．対戦情報"]],
     summary: [["cards", "１．カード別"], ["days", "２．日別"], ["history", "３．対戦相手"], ["teams", "４．対戦チーム"]],
     settings: [["master", "１．マスター登録"], ["backup", "２．バックアップ"], ["maintenance", "３．保守・データ管理"]]
   };
@@ -44,12 +44,15 @@
     "car", "opponentCar", "win", "behavior", "note"]);
   const roundFields = ["date", "season", "round"];
   const sessionFields = [...roundFields, "card", "myRank", "myStars"];
+  const battleFieldOrder = ["opponent", "nameNote", "homeArea", "homeShop", "opponentRank", "opponentStars",
+    "team", "teamShop", "course", "choice", "night", "random", "car", "opponentCar",
+    "battleArea", "battleShop", "behavior", "note", "win"];
   const fieldTitles = { myRank: "自ランク", myStars: "星数", behavior: "ブレフラ\n・譲り", battleArea: "対戦店舗\nエリア", teamShop: "チーム\n所属店舗",
     battleShop: "対戦店舗", homeArea: "所属店舗\nエリア", car: "自車種", opponentCar: "相手車種",
     opponentRank: "相手ランク", opponentStars: "★・PRIDE", copiedRate: "勝率", choice: "選択権", win: "勝ち" };
   const checkboxes = ["night", "random", "choice"];
   const lists = { card: "cards", season: "seasons", course: "courses", car: "cars", opponentCar: "cars", team: "teams", teamShop: "teamShops", round: "rounds" };
-  const dropdowns = ["season", "round", "card", "myRank", "opponentRank", "myStars", "battleShop", "homeShop", "teamShop", "course", "car", "opponentCar", "behavior"];
+  const dropdowns = ["season", "round", "card", "myRank", "opponentRank", "battleShop", "homeShop", "teamShop", "course", "car", "opponentCar", "behavior"];
   const noTeam = "（チーム無所属）";
   const settingLabels = { seasons: "シーズン", rounds: "ラウンド", cards: "カード", courses: "コース", cars: "車種", teams: "チーム", teamShops: "チーム所属店舗" };
   function report(error) {
@@ -110,7 +113,8 @@
   function confirmDraftReplacement(before, after) {
     const changed = M.fields.some(([key]) => !sessionFields.includes(key) &&
       !["opponent", "normalizedName"].includes(key) && before[key] &&
-      !(key === "opponentRank" && before[key] === before.myRank) && before[key] !== after[key]);
+      !(key === "opponentRank" && before[key] === before.myRank) &&
+      !(key === "opponentStars" && !before.opponent && before[key] === before.myStars) && before[key] !== after[key]);
     return !changed || confirm("反映すると入力中の対戦情報の一部が置き換わります。続行しますか？\n別の対戦を始める場合は、先に現在の対戦を保存してください。");
   }
   function changeDraftCourse(course) {
@@ -170,7 +174,7 @@
       return span;
     }));
   }
-  function setupStarInput(input) {
+  function setupStarInput(input, observers = resultObservers) {
     input.rows = 1;
     input.classList.add("star-input");
     const resize = () => {
@@ -195,97 +199,43 @@
     input.addEventListener("keydown", event => { if (event.key === "Enter" && !event.isComposing) event.preventDefault(); });
     const observer = new ResizeObserver(resize);
     observer.observe(input);
-    resultObservers.push(observer);
+    observers.push(observer);
     return resize;
   }
-  function setupMyStars(select) {
+  function setupRankStars(input, key) {
     const wrapper = document.createElement("span");
-    wrapper.className = "star-select";
-    const button = document.createElement("button");
-    button.type = "button";
-    button.id = "myStarsButton";
-    button.setAttribute("role", "combobox");
-    button.setAttribute("aria-label", "自分の星");
-    button.setAttribute("aria-haspopup", "listbox");
-    button.setAttribute("aria-expanded", "false");
-    button.setAttribute("aria-controls", "myStarsOptions");
-    const value = document.createElement("span");
-    value.className = "star-groups";
-    const options = document.createElement("span");
-    options.id = "myStarsOptions";
-    options.className = "star-options";
-    options.hidden = true;
-    options.setAttribute("role", "listbox");
-    options.setAttribute("aria-label", "自分の星の候補");
-    let active = -1;
-    const close = () => {
-      options.hidden = true;
-      button.setAttribute("aria-expanded", "false");
-      button.removeAttribute("aria-activedescendant");
-      active = -1;
-    };
-    const setActive = index => {
-      active = index;
-      button.setAttribute("aria-activedescendant", options.children[index].id);
-      for (const [i, option] of Array.from(options.children).entries()) option.classList.toggle("active", i === index);
-      options.children[index].scrollIntoView({ block: "nearest" });
-    };
-    const choose = index => {
-      if (button.matches(":disabled")) return;
-      select.selectedIndex = index;
-      displayStars(value, select.selectedOptions[0].textContent);
-      for (const [i, option] of Array.from(options.children).entries()) option.setAttribute("aria-selected", String(i === index));
-      close();
-      select.dispatchEvent(new Event("input", { bubbles: true }));
-    };
-    button.addEventListener("click", () => {
-      if (!options.hidden) close();
-      else {
-        options.hidden = false;
-        button.setAttribute("aria-expanded", "true");
-        setActive(select.selectedIndex);
-      }
+    wrapper.className = "rank-stars-control";
+    input.replaceWith(wrapper);
+    const buttons = [-1, 1].map(direction => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = direction < 0 ? "▼" : "▲";
+      button.setAttribute("aria-label", `${key === "myStars" ? "自分" : "相手"}の★・PRIDEを${direction < 0 ? "減らす" : "増やす"}`);
+      button.addEventListener("click", () => {
+        try {
+          const previous = state.draft.values;
+          state.draft.values = M.adjustRankStars(previous, key, direction);
+          updateContext(key, previous.myRank, previous.myStars);
+          renderRankStars();
+          renderDropdown(key === "myStars" ? "myRank" : "opponentRank");
+          autosave();
+          renderHistory();
+        } catch (error) { report(error); }
+      });
+      return button;
     });
-    button.addEventListener("keydown", event => {
-      if (event.key === "Escape") { close(); return; }
-      if (["ArrowDown", "ArrowUp"].includes(event.key)) {
-        event.preventDefault();
-        if (options.hidden) {
-          options.hidden = false;
-          button.setAttribute("aria-expanded", "true");
-          setActive(select.selectedIndex);
-        } else setActive((active + (event.key === "ArrowDown" ? 1 : -1) + options.children.length) % options.children.length);
-      } else if (["Enter", " "].includes(event.key) && !options.hidden) {
-        event.preventDefault();
-        choose(active);
-      }
-    });
-    wrapper.addEventListener("focusout", event => { if (!wrapper.contains(event.relatedTarget)) close(); });
-    select.hidden = true;
-    select.tabIndex = -1;
-    select.setAttribute("aria-hidden", "true");
-    select.replaceWith(wrapper);
-    wrapper.append(select, button, options);
-    button.append(value);
-    return () => {
-      close();
-      displayStars(value, select.selectedOptions[0]?.textContent || "未入力");
-      options.replaceChildren(...Array.from(select.options, (item, index) => {
-        const option = document.createElement("span");
-        option.id = `myStarsOption-${index}`;
-        option.setAttribute("role", "option");
-        option.setAttribute("aria-selected", String(index === select.selectedIndex));
-        const content = document.createElement("span");
-        content.className = "star-groups";
-        displayStars(content, item.textContent);
-        option.append(content);
-        option.addEventListener("pointerdown", event => event.preventDefault());
-        option.addEventListener("click", () => choose(index));
-        return option;
-      }));
-    };
+    wrapper.append(buttons[0], input, buttons[1]);
+    input.placeholder = "未入力";
+    input.setAttribute("aria-label", key === "myStars" ? "自分の★・PRIDE" : "相手の★・PRIDE");
   }
-  let renderMyStars;
+  function renderRankStars() {
+    for (const key of ["myStars", "opponentStars"]) {
+      const input = $(`field-${key}`);
+      input.value = C.formatStars(state.draft.values[key]);
+      input.setCustomValidity(M.rankStarsError(state.draft.values[key === "myStars" ? "myRank" : "opponentRank"], state.draft.values[key]));
+      input.dispatchEvent(new Event("rank-stars-render"));
+    }
+  }
   function buildFields() {
     const orderedFields = [
       ...sessionFields.map(key => M.fields.find(([field]) => field === key)),
@@ -300,7 +250,8 @@
       if (title.includes("\n")) label.classList.add("two-line-caption");
       const checkbox = checkboxes.includes(key);
       const select = dropdowns.includes(key) || ["myRank", "opponentRank", "battleArea", "homeArea"].includes(key);
-      const input = document.createElement(key === "win" ? "button" : select ? "select" : key === "opponentStars" ? "textarea" : "input");
+      const stars = ["myStars", "opponentStars"].includes(key);
+      const input = document.createElement(key === "win" ? "button" : select ? "select" : stars ? "textarea" : "input");
       input.id = `field-${key}`;
       if (key === "win") {
         input.type = "button";
@@ -323,7 +274,7 @@
           : [["", "未入力"], ["1", "あり"], ["0", "なし"]];
         for (const [value, text] of options) input.add(new Option(text, value));
       } else {
-        if (key !== "opponentStars") input.type = checkbox ? "checkbox" : "text";
+        if (!stars) input.type = checkbox ? "checkbox" : "text";
         if (checkbox) label.className = "checkbox-field";
         if (key === "date") {
           input.placeholder = "YYYY-MM-DD";
@@ -339,9 +290,13 @@
         }
         if (lists[key] && key !== "team") input.setAttribute("list", `list-${lists[key]}`);
       }
-      const resizeOpponentStars = key === "opponentStars" ? setupStarInput(input) : null;
+      if (stars) {
+        const resize = setupStarInput(input);
+        input.addEventListener("rank-stars-render", resize);
+      }
       input.addEventListener("input", () => {
         const previousRank = state.draft.values.myRank;
+        const previousStars = state.draft.values.myStars;
         if (key === "card" && !input.disabled && !$("saveCardSlots").disabled &&
             (input.value !== state.draft.values.card || input.selectedOptions[0]?.dataset.manual === "true") &&
             !confirm("未保存のスロット変更を破棄してカードを切り替えますか？")) {
@@ -359,7 +314,7 @@
           if (!manual.hidden) { manual.focus(); return; }
         }
         const value = checkbox ? (input.checked ? "1" : "0")
-          : key === "opponentStars" ? C.normalizeStars(input.value) : input.value;
+          : stars ? C.normalizeStars(input.value) : input.value;
         if (key === "course") changeDraftCourse(value);
         else state.draft.values[key] = value;
         if (key === "opponent") {
@@ -372,7 +327,8 @@
           $(`field-${shopField}`).value = "";
           renderShopPicker(shopField);
         }
-        updateContext(key, previousRank);
+        if (stars) input.setCustomValidity(M.rankStarsError(state.draft.values[key === "myStars" ? "myRank" : "opponentRank"], value));
+        updateContext(key, previousRank, previousStars);
         autosave();
         renderHistory();
         if (key === "opponent" || key === "team") renderSuggestions(key);
@@ -418,18 +374,18 @@
         container.append(input, calendar);
       }
       if (dropdowns.includes(key)) {
-        const manual = document.createElement(key === "myStars" ? "textarea" : "input");
+        const manual = document.createElement("input");
         manual.id = `manual-${key}`;
-        if (key !== "myStars") manual.type = "text";
-        else setupStarInput(manual);
+        manual.type = "text";
         manual.hidden = true;
         manual.placeholder = "リストにない値を直接入力";
         manual.setAttribute("aria-label", title + "を直接入力");
         manual.addEventListener("input", () => {
           const previousRank = state.draft.values.myRank;
+          const previousStars = state.draft.values.myStars;
           if (key === "course") changeDraftCourse(manual.value);
-          else state.draft.values[key] = key === "myStars" ? C.normalizeStars(manual.value) : manual.value;
-          updateContext(key, previousRank);
+          else state.draft.values[key] = manual.value;
+          updateContext(key, previousRank, previousStars);
           autosave();
           renderHistory();
           if (key === "team") renderSuggestions(key);
@@ -449,77 +405,7 @@
         input.setAttribute("aria-describedby", "courseResult");
         label.append(result);
       }
-      if (key === "myStars") renderMyStars = setupMyStars(input);
-      if (key === "opponentStars") {
-        const combo = document.createElement("span");
-        combo.className = "star-combo";
-        const choices = document.createElement("span");
-        choices.id = "opponentStarOptions";
-        choices.className = "star-options";
-        choices.hidden = true;
-        choices.setAttribute("role", "listbox");
-        choices.setAttribute("aria-label", "相手の星の候補");
-        input.setAttribute("role", "combobox");
-        input.setAttribute("aria-autocomplete", "none");
-        input.setAttribute("aria-controls", choices.id);
-        input.setAttribute("aria-expanded", "false");
-        input.autocomplete = "off";
-        let active = -1;
-        const showChoices = show => {
-          choices.hidden = !show;
-          input.setAttribute("aria-expanded", String(show));
-          active = -1;
-          input.removeAttribute("aria-activedescendant");
-          for (const option of choices.children) option.setAttribute("aria-selected", "false");
-        };
-        const choose = index => {
-          input.value = C.formatStars("★".repeat(index + 1));
-          resizeOpponentStars();
-          input.dispatchEvent(new Event("input", { bubbles: true }));
-          showChoices(false);
-        };
-        for (let count = 1; count <= 8; count++) {
-          const option = document.createElement("span");
-          option.id = `opponentStarOption-${count}`;
-          option.setAttribute("role", "option");
-          option.setAttribute("aria-selected", "false");
-          const stars = document.createElement("span");
-          stars.className = "star-groups";
-          displayStars(stars, "★".repeat(count));
-          option.append(stars, document.createTextNode(`（${count}個）`));
-          option.addEventListener("pointerdown", event => event.preventDefault());
-          option.addEventListener("click", event => {
-            event.preventDefault();
-            choose(count - 1);
-          });
-          choices.append(option);
-        }
-        input.addEventListener("focus", () => showChoices(true));
-        input.addEventListener("click", () => showChoices(true));
-        input.addEventListener("input", () => showChoices(false));
-        input.addEventListener("blur", () => {
-          input.value = C.formatStars(input.value);
-          resizeOpponentStars();
-          showChoices(false);
-        });
-        input.addEventListener("keydown", event => {
-          if (["ArrowDown", "ArrowUp"].includes(event.key)) {
-            event.preventDefault();
-            if (choices.hidden) showChoices(true);
-            active = (active + (event.key === "ArrowDown" ? 1 : active < 0 ? 0 : -1) + 8) % 8;
-            Array.from(choices.children).forEach((option, index) => option.setAttribute("aria-selected", String(index === active)));
-            input.setAttribute("aria-activedescendant", choices.children[active].id);
-            choices.children[active].scrollIntoView({ block: "nearest" });
-          } else if (event.key === "Enter" && !choices.hidden) {
-            event.preventDefault();
-            if (active >= 0) choose(active);
-            else showChoices(false);
-          } else if (event.key === "Escape") showChoices(false);
-        });
-        input.placeholder = "★ / PRIDE";
-        input.replaceWith(combo);
-        combo.append(input, choices);
-      }
+      if (stars) setupRankStars(input, key);
       const fieldContainer = document.createElement("div");
       fieldContainer.dataset.field = key;
       if (key === "note") fieldContainer.className = "full-width";
@@ -711,7 +597,6 @@
       : C.choices(state.settings, key, state.draft.values) ?? (["battleShop", "homeShop"].includes(key)
       ? state.settings.shopsByArea?.[state.draft.values[key === "battleShop" ? "battleArea" : "homeArea"]] || []
       : ["myRank", "opponentRank"].includes(key) ? ["不明", "緑◆", "青◆", "赤◆", "エメラルド", "サファイア", "ルビー", "PRIDE"]
-      : key === "myStars" ? Array.from({ length: 8 }, (_, index) => "★".repeat(index + 1))
       : key === "behavior" ? state.records.map(record => record.values.behavior)
       : state.settings[lists[key]] || []);
     const select = $(`field-${key}`);
@@ -731,9 +616,16 @@
     select.value = value;
     $(`manual-${key}`).value = value;
     $(`manual-${key}`).hidden = true;
-    if (key === "myStars") renderMyStars();
   }
-  function updateContext(key, previousRank) {
+  function updateContext(key, previousRank, previousStars) {
+    if (["myRank", "opponentRank"].includes(key)) {
+      const starsKey = key === "myRank" ? "myStars" : "opponentStars";
+      const stars = C.normalizeStars(state.draft.values[starsKey]);
+      const pride = state.draft.values[key] === "PRIDE";
+      if ((pride && /^★+$/.test(stars)) || (!pride && /^\d+(?:\.\d+)?$/.test(stars))) {
+        state.draft.values[starsKey] = "";
+      }
+    }
     if (key === "team") {
       const pair = C.opponentTeams(state.records, state.draft.id).find(pair => pair.team === state.draft.values.team);
       state.draft.values.teamShop = state.draft.values.team === noTeam ? "" : pair?.teamShop || "";
@@ -741,12 +633,20 @@
     }
     if (key === "card" && state.settings.catalog) {
       state.draft.values = C.applyCard(state.settings, state.draft.values);
-      for (const field of ["myRank", "myStars", "car"]) renderDropdown(field);
+      for (const field of ["myRank", "car"]) renderDropdown(field);
+      renderRankStars();
     }
-    if ((key === "card" || key === "myRank") && previousRank !== undefined) {
-      state.draft.values = M.syncDefaultOpponentRank(state.draft.values, previousRank);
+    if (["card", "myRank", "myStars"].includes(key) && previousRank !== undefined) {
+      state.draft.values = M.syncDefaultOpponentRank(state.draft.values, previousRank, previousStars);
       renderDropdown("opponentRank");
+      if (key !== "myStars") renderRankStars();
+      else {
+        $("field-opponentStars").value = C.formatStars(state.draft.values.opponentStars);
+        $("field-opponentStars").setCustomValidity(M.rankStarsError(state.draft.values.opponentRank, state.draft.values.opponentStars));
+        $("field-opponentStars").dispatchEvent(new Event("rank-stars-render"));
+      }
     }
+    if (["myRank", "opponentRank"].includes(key)) renderRankStars();
     if (key === "date") {
       applyDefaultRound(state);
       for (const field of ["season", "round", "course"]) renderDropdown(field);
@@ -942,10 +842,43 @@
   }
   function renderOpponentTeams() {
     const query = $("opponentTeamSearch").value.normalize("NFKC").toLowerCase();
-    const pairs = C.opponentTeams(state.records).filter(pair =>
+    const pairs = M.summarizeTeams(state.records, state.settings.shopAliases).filter(pair =>
       `${pair.team} ${pair.teamShop}`.normalize("NFKC").toLowerCase().includes(query));
+    const number = value => value.toLocaleString("ja-JP");
+    const members = pair => {
+      const details = document.createElement("details");
+      rememberDetails(details, `team-members:${JSON.stringify([pair.team, pair.teamShop])}`, false);
+      const summary = document.createElement("summary");
+      summary.textContent = `${number(pair.members.length)}人`;
+      details.append(summary);
+      const list = document.createElement("ul");
+      list.className = "team-member-list";
+      for (const member of pair.members) {
+        const item = document.createElement("li");
+        const name = document.createElement("span");
+        name.textContent = [member.opponent, member.homeShop, [member.rank, C.formatStars(member.stars)].filter(Boolean).join(" ")].filter(Boolean).join("　");
+        const result = document.createElement("span");
+        result.className = "member-result";
+        for (const [className, text] of [
+          ["member-wins", number(member.wins)], ["member-divider", "/"],
+          ["member-total", number(member.total)], ["member-rate", `（${(member.wins / member.total * 100).toFixed(1)}%）`]
+        ]) {
+          const part = document.createElement("span");
+          part.className = className;
+          part.textContent = text;
+          result.append(part);
+        }
+        if (member.unknown) result.title = `勝敗未入力${number(member.unknown)}件を対戦数に含みます。`;
+        item.append(name, result);
+        list.append(item);
+      }
+      details.append(list);
+      return details;
+    };
     $("opponentTeamList").replaceChildren(pairs.length
-      ? settingsTable(pairs.map(pair => [pair.team, pair.teamShop || "未登録"]), ["相手チーム", "チーム所属店舗"])
+      ? settingsTable(pairs.map(pair => [pair.team, pair.teamShop || "未登録", number(pair.wins), number(pair.total),
+        `${(pair.wins / pair.total * 100).toFixed(1)}%${pair.unknown ? `（勝敗未入力${number(pair.unknown)}）` : ""}`, members(pair)]),
+      ["チーム名", "所属店舗", "勝数", "対戦数", "勝率", "対戦したメンバ"])
       : document.createTextNode("該当する相手チームの記録はありません。"));
   }
   function applyDefaultRound(snapshot) {
@@ -965,6 +898,7 @@
         draft.values.card = previous.card;
         draft.values = C.applyCard(state.settings, draft.values);
         draft.values.opponentRank = draft.values.myRank;
+        draft.values.opponentStars = draft.values.myStars;
       }
     }
     return draft;
@@ -993,7 +927,7 @@
         }
         if (key === "win") input.setAttribute("aria-pressed", String(value === "1"));
         else if (checkboxes.includes(key)) input.checked = value === "1";
-        else input.value = key === "opponentStars" ? C.formatStars(value) : value;
+        else input.value = ["myStars", "opponentStars"].includes(key) ? C.formatStars(value) : value;
       }
     }
     $("dateCalendar").value = state.draft.values.date;
@@ -1002,6 +936,7 @@
     $("entryTitle").hidden = !editing;
     $("entryTitle").textContent = editing ? "旧版で訂正中だった下書き（保存済み記録は変更できません）" : "";
     for (const key of dropdowns) renderDropdown(key);
+    renderRankStars();
     for (const key of ["opponent", "team"]) $(`${key}Suggestions`).hidden = true;
     renderHistory();
     renderCatalogWarnings();
@@ -1023,6 +958,10 @@
   }
   let editingRecordId = null;
   const editorControls = new Map();
+  const editorObservers = [];
+  $("recordEditor").addEventListener("close", () => {
+    editorObservers.splice(0).forEach(observer => observer.disconnect());
+  });
   function editorValues() {
     return Object.fromEntries([...editorControls].map(([key, control]) => {
       const value = control.manual && control.input.selectedOptions[0]?.dataset.manual ? control.manual.value : control.input.value;
@@ -1032,16 +971,19 @@
   function openRecordEditor(record) {
     if (busy || resetComplete || !isAppRecord(record)) return;
     editingRecordId = record.id;
+    editorObservers.splice(0).forEach(observer => observer.disconnect());
     editorControls.clear();
     $("recordEditorError").hidden = true;
     $("recordEditorNumber").textContent = `仮No.：${record.temporaryNo || "なし"}（変更されません）`;
     const container = $("recordEditorInputs");
     container.replaceChildren();
-    const ordered = [...sessionFields, ...primary, "homeArea", "homeShop"];
+    const ordered = [...sessionFields, ...battleFieldOrder];
     for (const key of ordered) {
       const field = M.fields.find(([name]) => name === key);
       if (!field) throw new Error(`修正項目が不正です：${key}`);
       const label = document.createElement("label");
+      label.dataset.editorField = key;
+      label.className = `editor-field editor-${sessionFields.includes(key) ? "context" : ["homeArea", "homeShop"].includes(key) ? "affiliation" : "battle"}`;
       const caption = document.createElement("span");
       caption.textContent = (fieldTitles[key] || field[1]).replace("\n", "");
       label.append(caption);
@@ -1058,7 +1000,6 @@
       } else if (dropdowns.includes(key)) {
         const defaults = ["myRank", "opponentRank"].includes(key)
           ? ["不明", "緑◆", "青◆", "赤◆", "エメラルド", "サファイア", "ルビー", "PRIDE"]
-          : key === "myStars" ? Array.from({ length: 8 }, (_, index) => "★".repeat(index + 1))
           : key === "behavior" ? state.records.map(item => item.values.behavior) : [];
         const options = [...new Set([...(C.choices(state.settings, key, record.values) || []),
           ...(state.settings[lists[key]] || []), ...defaults, value])].filter(Boolean);
@@ -1085,16 +1026,24 @@
         }
         input.value = value;
       } else {
-        input = document.createElement(["note", "nameNote"].includes(key) ? "textarea" : "input");
+        input = document.createElement(["note", "nameNote", "myStars", "opponentStars"].includes(key) ? "textarea" : "input");
         if (key === "date") { input.type = "date"; input.required = true; }
         if (key === "opponent") input.required = true;
-        input.value = value;
+        input.value = ["myStars", "opponentStars"].includes(key) ? C.formatStars(value) : value;
       }
       input.setAttribute("aria-label", caption.textContent);
       label.append(input);
       if (manual) label.append(manual);
       editorControls.set(key, { input, manual });
       container.append(label);
+    }
+    for (const key of ["myStars", "opponentStars"]) {
+      const { input } = editorControls.get(key);
+      setupStarInput(input, editorObservers);
+      const rankKey = key === "myStars" ? "myRank" : "opponentRank";
+      const validate = () => input.setCustomValidity(M.rankStarsError(editorValues()[rankKey], input.value));
+      input.addEventListener("input", validate);
+      editorControls.get(rankKey).input.addEventListener("change", validate);
     }
     $("recordEditor").showModal();
   }
@@ -1111,10 +1060,11 @@
       ] : []),
       ["自カード", r => r.values.card],
       ...(showAffiliation ? [
-        ["相手", r => r.values.opponent],
+        ["相手・ランク", r => r.values.opponent],
         ["エリア：店舗"],
         ["チーム"]
       ] : []),
+      ...(!showAffiliation ? [["相手ランク", r => [r.values.opponentRank, C.formatStars(r.values.opponentStars)].filter(Boolean).join(" ")]] : []),
       ["コース", r => r.values.course],
       ...(!opponentHistory ? [["勝敗", r => r.values.win === "1" ? "勝ち" : r.values.win === "0" ? "負け" : "未入力"]] : []),
       ...(!showAffiliation ? [
@@ -1180,7 +1130,7 @@
             button.onclick = () => openRecordEditor(record);
             cell.append(button);
           } else cell.textContent = "—";
-        } else if (label === "相手" && showAffiliation) {
+        } else if (label === "相手・ランク" && showAffiliation) {
           const name = record.values.opponent;
           if (opponentHistory && name) {
             const copy = document.createElement("button");
@@ -1201,6 +1151,10 @@
             };
             cell.append(copy);
           } else appendHighlighted(cell, name || "—", found.opponent);
+          const rank = document.createElement("span");
+          rank.className = "record-opponent-rank";
+          rank.textContent = [record.values.opponentRank || "ランク未入力", C.formatStars(record.values.opponentStars)].filter(Boolean).join("\n");
+          cell.append(rank);
           for (const [key, caption] of [["nameNote", "CNメモ"], ["note", "追加メモ"]]) {
             if (!found[key]) continue;
             cell.append(document.createTextNode(`\n${caption}：`));
@@ -1253,9 +1207,9 @@
     const excel = M.excelHistoryStats(state.records, state.draft.values, state.settings.shopAliases, state.draft.id, records);
     const format = stats => `${stats.wins}勝 / ${stats.matches}戦（${Math.round(stats.wins / stats.matches * 100)}%）`;
     $("opponentResult").textContent = (excel.total
-      ? `Excel基準：全体 ${format(excel.total)} / コース ${excel.course ? format(excel.course) : "基準なし"}`
+      ? `Excel基準：全体 ${format(excel.total)}　コース ${excel.course ? format(excel.course) : "基準なし"}`
       : `Excel基準：${excel.reason}（相手名は着色されません）`) +
-      (previous ? ` / 端末内の前回対戦日 ${previous.values.date}` : "");
+      `\n前回対戦日 ${previous ? previous.values.date : "なし"}`;
     const color = excel.total && M.winRateColor(excel.total.wins, excel.total.matches);
     $("field-opponent").style.backgroundColor = color?.background || "";
     $("field-opponent").style.color = color?.foreground || "";
@@ -1264,13 +1218,9 @@
     $("field-course").classList.toggle("previous-win", result === "1");
     $("field-course").classList.toggle("previous-loss", result === "0");
     $("courseResult").textContent = M.formatCourseResult(records, courseMatch);
-    fitResult("courseResult");
     $("history").replaceChildren();
-    const summary = document.createElement("p");
-    summary.textContent = excel.total
-      ? `Excel基準：全体 ${format(excel.total)} / コース ${excel.course ? format(excel.course) : "基準なし"}`
-      : `Excel基準：${excel.reason}`;
-    $("history").append(summary, recordsTable(records.slice(0, 10), "current"));
+    $("history").append(records.length ? recordsTable(records.slice(0, 10), "current")
+      : document.createTextNode("該当する過去対戦はありません。"));
   }
   function updateColumnFilter(select, records, key) {
     const previous = select.value;
@@ -1323,13 +1273,19 @@
       return details;
     }
     function cardTable(parent, rows) {
-      const table = settingsTable(rows.map(card => [
-        card.name || "未入力", number(card.wins), number(card.total), rate(card), number(card.unknown)
-      ]), ["カード", "勝数", "戦数", "勝率", "未入力"]);
+      const entries = rows.flatMap(card => [
+        { card: card.name, label: "合計", stats: card },
+        ...card.ranks.map(rank => ({ card: card.name,
+          label: [rank.name || "ランク未入力", C.formatStars(rank.stars)].filter(Boolean).join(" "), stats: rank }))
+      ]);
+      const table = settingsTable(entries.map(entry => [
+        entry.label === "合計" ? entry.card || "未入力" : "", entry.label, number(entry.stats.wins), number(entry.stats.total), rate(entry.stats), number(entry.stats.unknown)
+      ]), ["カード", "自ランク・★／PRIDE", "勝数", "戦数", "勝率", "未入力"]);
       table.classList.add("summary-table");
       Array.from(table.tBodies[0].rows).forEach((row, index) => {
-        const color = cardColor(cards, rows[index].name);
+        const color = cardColor(cards, entries[index].card);
         if (color) row.dataset.cardColor = color;
+        row.classList.toggle("summary-rank-row", entries[index].label !== "合計");
       });
       const wrapper = document.createElement("div");
       wrapper.className = "summary-table-scroll";
@@ -1412,7 +1368,7 @@
     $("historyPageNumber").textContent = `${count(historyPage + 1)} / ${count(result.lastPage + 1)}ページ`;
     const container = $("recordList");
     const left = container.firstElementChild?.scrollLeft || 0;
-    const filters = { 日付: historyDateFilter, 相手: historyOpponentFilter, 自カード: historyCardFilter };
+    const filters = { 日付: historyDateFilter, "相手・ランク": historyOpponentFilter, 自カード: historyCardFilter };
     const focused = Object.values(filters).find(filter => filter === document.activeElement);
     const wrapper = recordsTable(result.rows, "opponent", result.matches, filters);
     container.replaceChildren(wrapper);
@@ -1634,7 +1590,7 @@
     $("opponentResult"), $("affiliationFields"),
     battleRow("rank", battleField("opponentRank"), battleField("opponentStars")),
     battleRow("team", battleField("team"), battleField("teamShop")),
-    $("courseBlock"), battleField("car"), battleField("opponentCar"),
+    $("courseBlock"), $("courseResult"), $("courseHistory"), battleField("car"), battleField("opponentCar"),
     battleRow("shop", battleField("battleArea"), battleField("battleShop")),
     battleRow("behavior", battleField("behavior"), battleField("note")),
     battleField("win")
@@ -1652,7 +1608,7 @@
     });
   }
   $("closeHelp").onclick = () => $("helpDialog").close();
-  for (const id of ["courseResult", "cardTeamDetails"]) {
+  for (const id of ["cardTeamDetails"]) {
     let width = 0;
     const observer = new ResizeObserver(([entry]) => {
       if (entry.contentRect.width === width) return;
@@ -1710,7 +1666,11 @@
       }
     }
     const previousValues = state.draft.values;
-    if (!hasDraft) applyDefaultRound(state);
+    if (!hasDraft) {
+      applyDefaultRound(state);
+      state.draft.values = M.syncDefaultOpponentRank(state.draft.values,
+        state.draft.values.myRank, state.draft.values.myStars);
+    }
     if (state.draft.values !== previousValues) await persist();
     renderDraft();
     renderSettings();
@@ -1888,6 +1848,11 @@
         if (!original) throw new Error("修正対象の記録が見つかりません。");
         for (const key of ["myStars", "opponentStars"]) {
           if (values[key] !== original.values[key]) values[key] = C.normalizeStars(values[key]);
+          const rankKey = key === "myStars" ? "myRank" : "opponentRank";
+          if (values[key] !== original.values[key] || values[rankKey] !== original.values[rankKey]) {
+            const error = M.rankStarsError(values[rankKey], values[key]);
+            if (error) throw new Error(error);
+          }
         }
         next.records = M.editAppRecord(next.records, editingRecordId, values, new Date().toISOString());
         await persist(next);
@@ -2046,7 +2011,7 @@
         : count === 1 ? `${masterFileCounts(files[0].data)}${input.checked ? "" : "（対象外）"}` +
           (input.checked && input.value === "OPPONENT_Master" && masterPreview?.historyResult
             ? `（追加${masterPreview.historyResult.added}・修正${masterPreview.historyResult.updated}・削除${masterPreview.historyResult.removed}・正式化${masterPreview.historyResult.finalized}）` : "")
-          : input.checked ? "ファイル不足" : "対象外";
+          : input.checked ? "ファイル不足" : "";
       status.title = files.map(file => file.name).join("\n");
       const controls = input.closest(".master-choice").querySelector(".master-file-controls");
       controls.replaceChildren(...files.map(file => {
@@ -2075,7 +2040,8 @@
         ? "初回は対戦履歴以外の設定マスターをすべて選択してください。"
         : issues.length ? "各項目のファイル不足・重複を確認してください。"
           : "内容を確認できます。";
-    $("previewMasters").disabled = issues.length > 0;
+    const hasExcludedFiles = masterFiles.some(file => !selected.includes(file.data.masterType));
+    $("previewMasters").disabled = issues.length > 0 && !hasExcludedFiles;
   }
   for (const [type, title] of Object.entries(masterTitles)) {
     const row = document.createElement("div");
@@ -2100,7 +2066,9 @@
         input.checked = button.dataset.masterPreset === "all" ||
           (button.dataset.masterPreset === "daily" && dailyMasters.includes(input.value));
       }
-      clearMasterPreview();
+      if (button.dataset.masterPreset === "none") masterFiles = [];
+      clearMasterPreview(button.dataset.masterPreset === "none"
+        ? "追加済みファイルをすべて外しました。保存済みマスターは変更していません。" : "");
       renderMasterSelection();
     };
   }
@@ -2120,18 +2088,28 @@
         if (data.masterType === "OPPONENT_Master") M.replaceHistory([], data);
         return { name: file.name, data };
       }));
-      masterFiles.push(...additions);
-      const availableTypes = new Set(C.masterTypesForFiles(masterFiles.map(file => file.data)));
-      for (const input of $("masterChoices").querySelectorAll("input")) {
-        input.checked = availableTypes.has(input.value);
+      const nextFiles = [...masterFiles];
+      for (const addition of additions) {
+        const index = nextFiles.findIndex(file => file.data.masterType === addition.data.masterType);
+        if (index >= 0) {
+          if (!confirm(`${masterTitles[addition.data.masterType]}は追加済みです。\n${nextFiles[index].name}を${addition.name}に入れ替えますか？\n保存済みのマスターはまだ変更されません。`)) {
+            $("masterInfo").textContent = "ファイル追加を中止しました。追加済みファイルとチェックは変更していません。";
+            return;
+          }
+          nextFiles[index] = addition;
+        } else nextFiles.push(addition);
       }
+      masterFiles = nextFiles;
       renderMasterSelection();
     }).finally(() => { $("masterFiles").value = ""; });
   };
   $("previewMasters").onclick = () => {
     clearMasterPreview();
     void runMaster(async () => {
-      const { masters, history } = C.readSelectedMasters(masterFiles.map(file => file.data), selectedMasterTypes());
+      const selected = selectedMasterTypes();
+      masterFiles = masterFiles.filter(file => selected.includes(file.data.masterType));
+      renderMasterSelection();
+      const { masters, history } = C.readSelectedMasters(masterFiles.map(file => file.data), selected);
       if (!state.settings.catalog && Object.keys(masters).length !== 8) {
         throw new Error("初回は対戦履歴以外の設定マスターをすべて取り込んでください。");
       }

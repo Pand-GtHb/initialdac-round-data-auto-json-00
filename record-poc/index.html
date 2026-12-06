@@ -7,12 +7,12 @@
   <title>DAC 対戦記録 PoC</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=139">
+  <link rel="stylesheet" href="./style.css?v=143">
   <script defer src="./catalog.js?v=132"></script>
-  <script defer src="./model.js?v=136"></script>
+  <script defer src="./model.js?v=141"></script>
   <script defer src="./storage.js?v=117"></script>
-  <script defer src="./maintenance.js?v=139"></script>
-  <script defer src="./app.js?v=139"></script>
+  <script defer src="./maintenance.js?v=143"></script>
+  <script defer src="./app.js?v=143"></script>
 </head>
 <body>
 <header><div class="header-row"><h1>DAC 対戦記録 <small>PoC <span id="appVersion"></span></small></h1>
@@ -20,6 +20,7 @@
     <label class="header-card-label plain-label"><span class="header-caption">カード</span><select id="headerCard" disabled aria-label="記録するカード"></select></label>
     <span class="header-rank-stars"><span class="header-rank" aria-label="ランク"><span class="header-caption">ランク </span><strong id="headerRank">未入力</strong></span><span class="header-stars" aria-label="星数"><span class="header-caption">星数 </span><strong id="headerStars" class="star-groups">未入力</strong></span></span>
   </div>
+  <button type="button" id="themeToggle" disabled aria-label="暗色に切替" aria-pressed="false">Light/Dark</button>
   </div>
   <p id="error" role="alert" hidden></p>
 </header>
@@ -30,7 +31,6 @@
     <button type="button" data-tab="entry" aria-pressed="true">入力</button>
     <button type="button" data-tab="summary" aria-pressed="false">実績</button>
     <button type="button" data-tab="settings" aria-pressed="false">設定・バックアップ</button>
-    <button type="button" id="themeToggle" disabled aria-label="暗色に切替" aria-pressed="false">Light/Dark</button>
   </nav>
   <nav id="subtabs" class="subtabs" aria-label="項目切り替え"></nav>
   </div>
@@ -86,6 +86,7 @@
             <p id="pasteInfo" class="hint" role="status"></p>
             <div id="primaryFields" class="grid"></div>
             <details id="affiliationFields" class="full-width" data-details-key="affiliation"><summary>所属情報</summary><div id="extraFields" class="grid"></div></details>
+            <details id="courseHistory" class="full-width" data-details-key="course-history"><summary>過去の対戦実績</summary><div id="history"></div></details>
             <button type="submit" id="saveEntry" class="primary save-entry" aria-live="polite">この対戦を保存</button>
             <p id="saveReminder" class="save-reminder" role="status" hidden>対戦はまだ確定していません。入力後に「この対戦を保存」を押してください。</p>
             <div class="entry-actions">
@@ -103,9 +104,6 @@
       <div id="battleAreaOptions"></div>
       <button type="button" id="battleAreaCancel">キャンセル</button>
     </dialog>
-    <section data-subpanel="history" hidden><h2>４．対戦実績</h2>
-      <div id="history" class="section-content"></div>
-    </section>
   </section>
   <section id="summary" hidden>
     <section data-subpanel="cards">
@@ -136,6 +134,7 @@
     <dialog id="recordEditor" aria-labelledby="recordEditorTitle">
       <form id="recordEditorForm">
         <h2 id="recordEditorTitle">保存済み対戦の修正</h2>
+        <p class="editor-notice">保存済み記録の修正画面です。新しい対戦の入力欄ではありません。</p>
         <p id="recordEditorNumber" class="hint"></p>
         <p class="hint">修正はこの端末の記録だけに反映されます。Excelに転記済みの場合はExcel側も修正してください。仮No.と元の対戦時刻は変わりません。日付やカードを変えても、ラウンドやランクは自動で変更されません。</p>
         <p id="recordEditorError" role="alert" hidden></p>
@@ -267,7 +266,6 @@
     </section>
   </section>
   <section id="viewer" hidden>
-    <p class="viewer-help">Viewerが表示されない場合は接続を確認し、再読み込みするか別画面で開いてください。オフラインでも記録画面は利用できます。</p>
     <div class="viewer-actions">
       <button type="button" id="reloadViewer">Viewerを再読み込み</button>
       <a href="https://pand-gthb.github.io/initialdac-round-data-auto-json-00/" target="_blank" rel="noopener noreferrer">Viewerを別画面で開く</a>
@@ -282,11 +280,11 @@
   <button type="button" id="closeHelp">閉じる</button>
 </dialog>
 <template id="quickCsvHelp"><p>Excel未反映の保存済み記録を全件出力します。入力途中は含みません。再出力時はX列の仮No.で二重転記を確認してください。</p></template>
-<template id="summaryHelp"><p>この端末に保存された正式記録とアプリ入力記録を集計します。未保存の下書きと履歴の保持範囲外は含みません。</p></template>
+<template id="summaryHelp"><p>この端末に保存された正式記録とアプリ入力記録を集計します。未保存の下書きと履歴の保持範囲外は含みません。カード合計の下に自ランク・★／PRIDE別の内訳を最新対戦日時順で表示します。時刻不明の記録は日付までで比較します。</p></template>
 <template id="historyHelp"><p>正式・仮登録を含む対戦一覧を50件ずつ表示します。表の日付・自カード・相手からも絞り込めます。</p><p>「登録No.」列には仮No.または正式Data_No.を表示し、仮登録は茶色です。アプリで保存した記録は修正できますが、Excel由来の正式記録は修正できません。</p></template>
-<template id="teamHelp"><p>保存済みの対戦記録から、相手のチームと所属店舗の組を表示します。</p></template>
+<template id="teamHelp"><p>正式・アプリの保存済み対戦をチーム名とチーム所属店舗の組で集計し、最新対戦日時順に表示します。勝率はこの端末の保存済み記録の範囲です。対戦したメンバは展開して確認できます。同じ名前でも所属店が異なる相手は区別します。</p></template>
 <template id="masterHelp">
-  <p>項目と同じ番号のJSONを選んでください。1つずつでも、まとめてでも追加できます。追加済みの種類は自動で選択され、不要な種類はチェックを外せます。従来名のファイルも内容から判定します。</p>
+  <p>項目と同じ番号のJSONを選んでください。1つずつでも、まとめてでも追加できます。ファイル追加ではチェックを変更しません。チェックした種類だけを反映します。チェックを外した種類のファイルは「内容確認」で外し、件数表示も消します。「選択解除」は追加済みファイルと確認結果をすべて外しますが、保存済みマスターは変更しません。同じ種類を追加した場合は、確認して追加済みファイルと入れ替えます。従来名のファイルも内容から判定します。</p>
   <p>日次更新・全数更新はチェックの選択だけを変更します。選択した種類はJSONで完全に置き換え、JSONにない旧データは削除します。未選択の種類は変更しません。初回は対戦履歴以外の設定マスターがすべて必要です。</p>
   <p>ファイルを追加しただけでは保存内容は変わりません。カード差分と参照先を確認してから反映します。アプリの新規記録・下書きは保持し、同じ仮No.が正式記録に含まれる場合だけExcelの内容で正式登録へ移行します。初回設定時だけ、下書きの未入力のシーズン・ラウンドを日付から補完します。</p>
   <p>以前の未適用の設定編集はバックアップに残りますが、この画面では適用できません。以前アプリで編集したカード・チームも、該当マスターを取り込むとExcelの内容で置き換わります。</p>

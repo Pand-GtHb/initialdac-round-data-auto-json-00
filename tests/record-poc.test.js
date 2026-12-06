@@ -267,9 +267,9 @@ test("course choice rate counts own selection rights across all courses for the 
 test("course result shows selection rate first and keeps missing-history and loss behavior", () => {
   const won = record({ date: "2026-11-15", choice: "0", win: "1" });
   const lost = record({ date: "2026-11-14", choice: "1", win: "" });
-  assert.equal(M.formatCourseResult([won], won), "コース選択率0%（0/1） / 前回勝ち 2026-11-15");
-  assert.equal(M.formatCourseResult([won, lost], lost), "コース選択率50%（1/2） / 前回負け 2026-11-14");
-  assert.equal(M.formatCourseResult([won], undefined), "コース選択率0%（0/1） / 過去記録なし");
+  assert.equal(M.formatCourseResult([won], won), "コース選択率0%（0/1）　前回勝ち 2026-11-15");
+  assert.equal(M.formatCourseResult([won, lost], lost), "コース選択率50%（1/2）　前回負け 2026-11-14");
+  assert.equal(M.formatCourseResult([won], undefined), "コース選択率0%（0/1）　過去記録なし");
   assert.equal(M.formatCourseResult([], undefined), "過去記録なし");
 });
 
@@ -883,6 +883,7 @@ test("unknown player clears all opponent fields and result while preserving curr
   for (const [key] of M.fields) {
     if (key === "opponent" || key === "normalizedName") assert.equal(applied[key], "新規相手");
     else if (key === "opponentRank") assert.equal(applied[key], previous.values.myRank);
+    else if (key === "opponentStars") assert.equal(applied[key], previous.values.myStars);
     else assert.equal(applied[key], retained.includes(key) ? previous.values[key] : "");
   }
   assert.equal(previous.values.team, "old-team");
@@ -911,6 +912,95 @@ test("opponent rank defaults to own rank without overwriting manual or historica
   const candidate = record({ opponentRank: "BLUE" }).values;
   assert.equal(M.applyPlayerCandidate(first, candidate).opponentRank, "BLUE");
   assert.equal(M.applyPlayerCandidate(first, { ...candidate, opponentRank: "" }).opponentRank, "RUBY");
+});
+
+test("star and PRIDE controls honor bounds, empty defaults and explicit invalid input", () => {
+  const values = { ...M.newDraft().values, myRank: "ルビー", myStars: "★★★★",
+    opponentRank: "ルビー", opponentStars: "" };
+  const original = structuredClone(values);
+  assert.equal(M.adjustRankStars(values, "opponentStars", 1).opponentStars, "★★★★★");
+  assert.equal(M.adjustRankStars(values, "opponentStars", -1).opponentStars, "★★★");
+  assert.equal(M.adjustRankStars({ ...values, myStars: "★" }, "myStars", -1).myStars, "★");
+  assert.equal(M.adjustRankStars({ ...values, myStars: "★★★★ ★★★★" }, "myStars", 1).myStars, "★★★★★★★★");
+  assert.equal(M.adjustRankStars({ ...values, myStars: "" }, "myStars", 1).myStars, "★");
+  assert.equal(M.adjustRankStars({ ...values, myStars: "" }, "myStars", -1).myStars, "");
+  const pride = { ...values, opponentRank: "PRIDE" };
+  assert.equal(M.adjustRankStars(pride, "opponentStars", 1).opponentStars, "1");
+  const down = M.adjustRankStars(pride, "opponentStars", -1);
+  assert.equal(down.opponentRank, "ルビー");
+  assert.equal(down.opponentStars, "★★★★★★★★");
+  assert.equal(M.adjustRankStars({ ...pride, opponentStars: "1" }, "opponentStars", -1).opponentStars, "1");
+  assert.equal(M.adjustRankStars({ ...pride, opponentStars: "1234" }, "opponentStars", 1).opponentStars, "1235");
+  assert.throws(() => M.adjustRankStars({ ...pride, opponentStars: "bad" }, "opponentStars", 1), /数値/);
+  assert.throws(() => M.adjustRankStars({ ...values, myStars: "★★★★★★★★★" }, "myStars", 1), /1～8/);
+  assert.match(M.rankStarsError("PRIDE", "0"), /1以上/);
+  assert.deepEqual(values, original);
+});
+
+test("opponent stars follow own defaults but preserve manual and historical input", () => {
+  const values = { ...M.newDraft().values, myRank: "ルビー", myStars: "★★★★" };
+  const first = M.syncDefaultOpponentRank(values, "", "");
+  assert.equal(first.opponentStars, "★★★★");
+  assert.equal(M.hasMatchDraft({ ...M.newDraft(), values: first }), false);
+  const changed = { ...first, myStars: "★★★★★" };
+  assert.equal(M.syncDefaultOpponentRank(changed, "ルビー", "★★★★").opponentStars, "★★★★★");
+  assert.equal(M.syncDefaultOpponentRank({ ...changed, opponentStars: "★★" }, "ルビー", "★★★★").opponentStars, "★★");
+  assert.equal(M.syncDefaultOpponentRank({ ...changed, opponent: "ABC" }, "ルビー", "★★★★").opponentStars, "★★★★");
+  assert.equal(M.applyPlayerCandidate(first, record({ opponentRank: "ルビー", opponentStars: "★★" }).values).opponentStars, "★★");
+});
+
+test("numeric Viewer paste sets PRIDE even when a matched history has a different rank", () => {
+  const values = { ...M.newDraft().values, myRank: "ルビー", myStars: "★★★★" };
+  const history = record({ opponentRank: "ルビー", opponentStars: "★★" });
+  for (const records of [[], [history]]) {
+    const applied = M.applyPasteWithHistory(values, "1234\tABC\t東京都\tセガ○○", records, {});
+    assert.equal(applied.values.opponentRank, "PRIDE");
+    assert.equal(applied.values.opponentStars, "1234");
+  }
+  assert.equal(M.applyPaste(values, "1234\tABC\t東京都\tセガ○○").opponentRank, "PRIDE");
+  assert.equal(M.applyPaste(values, "★★\tABC\t東京都\tセガ○○").opponentRank, values.opponentRank);
+});
+
+test("rank breakdowns combine normalized stars and order by battle time, not edit time", () => {
+  const make = (myStars, time, win) => ({ ...record({ card: "A", season: "S", round: "R",
+    date: "2026-12-06", myRank: "ルビー", myStars, win }),
+    opponentConfirmedAt: `2026-12-06T${time}+09:00` });
+  const rows = [make("★★★★ ★★★", "09:00:00", "1"), make("★★★★★★", "10:00:00", "0"),
+    { ...make("★★★★★★★", "11:00:00", "1"), id: "excel-datano:1" },
+    { ...make("★★★★★", "08:00:00", ""), updatedAt: "2099-01-01" }];
+  const original = structuredClone(rows);
+  const round = M.summarizePivot(rows, ["A"])[0].rounds[0];
+  for (const card of [round.cards[0], round.days[0].cards[0]]) {
+    assert.deepEqual(card.ranks.map(rank => [rank.stars, rank.wins, rank.total, rank.unknown]), [
+      ["★★★★★★★", 2, 2, 0], ["★★★★★★", 0, 1, 0], ["★★★★★", 0, 1, 1]
+    ]);
+    assert.equal(card.total, 4);
+    assert.equal(card.wins, 2);
+  }
+  assert.deepEqual(rows, original);
+});
+
+test("team summaries count saved official and app records, preserve shops and deduplicate members", () => {
+  const make = (id, opponent, time, win, teamShop = "TeamShop", homeShop = "Shop") => ({
+    ...record({ opponent, homeShop, team: "Team", teamShop, win, date: "2026-12-06" }),
+    id, opponentConfirmedAt: `2026-12-06T${time}+09:00`
+  });
+  const rows = [make("excel-datano:1", "ＡＢＣ", "09:00:00", "1"),
+    make("app-1", "ABC", "10:00:00", "0"),
+    make("app-2", "ABC", "11:00:00", "", "TeamShop", "OtherShop"),
+    make("app-3", "New", "12:00:00", "1", "RenamedTeamShop")];
+  const original = structuredClone(rows);
+  const teams = M.summarizeTeams(rows);
+  assert.deepEqual(teams.map(team => [team.teamShop, team.wins, team.total, team.unknown]), [
+    ["RenamedTeamShop", 1, 1, 0], ["TeamShop", 1, 3, 1]
+  ]);
+  assert.deepEqual(teams[1].members.map(member => [member.opponent, member.homeShop]), [
+    ["ABC", "OtherShop"], ["ABC", "Shop"]
+  ]);
+  assert.deepEqual(teams.flatMap(team => team.members.map(member => [member.homeShop, member.wins, member.total, member.unknown])), [
+    ["Shop", 1, 1, 0], ["OtherShop", 0, 1, 1], ["Shop", 1, 2, 0]
+  ]);
+  assert.deepEqual(rows, original);
 });
 
 test("season settings accept lists and remain compatible with older backups", () => {
