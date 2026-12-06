@@ -980,6 +980,48 @@ test("rank breakdowns combine normalized stars and order by battle time, not edi
   assert.deepEqual(rows, original);
 });
 
+test("course summaries group attributes, courses, cards and ranks without changing existing totals", () => {
+  const make = (course, card, stars, win, time) => ({
+    ...record({ season: "S1", round: "1st", date: "2026-12-06", course, card, myRank: "RUBY", myStars: stars, win }),
+    opponentConfirmedAt: `2026-12-06T${time}+09:00`
+  });
+  const rows = [
+    make("A", "B", "★", "1", "08:00:00"),
+    make("A", "A", "★★", "0", "09:00:00"),
+    make("A", "A", "★ ★", "1", "10:00:00"),
+    make("B", "A", "★", "", "11:00:00"),
+    make("D", "A", "★", "1", "07:00:00"),
+    make("Old", "A", "★", "1", "12:00:00")
+  ];
+  const definitions = [
+    { label: "D", courseAttribute: "テクニカル" }, { label: "B", courseAttribute: "テクニカル" },
+    { label: "A", courseAttribute: "高速" }
+  ];
+  const before = structuredClone({ rows, definitions });
+  const round = M.summarizePivot(rows, ["B", "A"], definitions)[0].rounds[0];
+  assert.deepEqual(round.courseGroups.map(group => [group.name, group.wins, group.total, group.unknown]), [
+    ["テクニカル", 1, 2, 1], ["高速", 2, 3, 0], ["", 1, 1, 0]
+  ]);
+  assert.deepEqual(round.courseGroups[0].courses.map(course => course.name), ["D", "B"]);
+  const course = round.courseGroups[1].courses[0];
+  assert.deepEqual(course.cards.map(card => card.name), ["B", "A"]);
+  assert.deepEqual(course.cards[1].ranks.map(rank => [rank.stars, rank.wins, rank.total]), [["★★", 1, 2]]);
+  assert.deepEqual([round.wins, round.total, round.unknown], [4, 6, 1]);
+  assert.equal(round.cards.reduce((sum, card) => sum + card.total, 0), round.total);
+  assert.equal(round.days[0].total, round.total);
+  assert.deepEqual({ rows, definitions }, before);
+});
+
+test("course summaries keep missing classifications and historical courses instead of guessing from names", () => {
+  const rows = ["高速コース", ""].map(course => record({ season: "S1", round: "1st", course, win: "1" }));
+  const groups = M.summarizePivot(rows, [], [{ label: "高速コース", courseAttribute: null }])[0].rounds[0].courseGroups;
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].name, "");
+  assert.equal(groups[0].total, 2);
+  assert.deepEqual(new Set(groups[0].courses.map(course => course.name)), new Set(["高速コース", ""]));
+  assert.equal(M.summarizePivot(rows, [])[0].rounds[0].courseGroups[0].total, 2);
+});
+
 test("team summaries count saved official and app records, preserve shops and deduplicate members", () => {
   const make = (id, opponent, time, win, teamShop = "TeamShop", homeShop = "Shop") => ({
     ...record({ opponent, homeShop, team: "Team", teamShop, win, date: "2026-12-06" }),

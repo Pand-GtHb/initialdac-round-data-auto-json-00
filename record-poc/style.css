@@ -178,6 +178,7 @@ fieldset { padding: 0; border: 0; min-width: 0; }
   var(--summary-count-width, 5ch) calc(6ch + 2em); text-align: right; font-size: 1.05rem;
   font-variant-numeric: tabular-nums; white-space: nowrap; }
 .summary-result > :nth-child(2) { text-align: center; }
+.win-rate { padding: 0 .15em; border-radius: 3px; }
 .summary-unknown { grid-column: 1 / -1; font-size: .85em; }
 .summary-table-scroll { max-width: 100%; overflow-x: auto; }
 .summary-table { table-layout: auto; }

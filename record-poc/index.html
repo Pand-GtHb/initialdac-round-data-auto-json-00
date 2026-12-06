@@ -7,12 +7,12 @@
   <title>DAC 対戦記録 PoC</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=143">
-  <script defer src="./catalog.js?v=132"></script>
-  <script defer src="./model.js?v=141"></script>
+  <link rel="stylesheet" href="./style.css?v=144">
+  <script defer src="./catalog.js?v=144"></script>
+  <script defer src="./model.js?v=144"></script>
   <script defer src="./storage.js?v=117"></script>
-  <script defer src="./maintenance.js?v=143"></script>
-  <script defer src="./app.js?v=143"></script>
+  <script defer src="./maintenance.js?v=144"></script>
+  <script defer src="./app.js?v=144"></script>
 </head>
 <body>
 <header><div class="header-row"><h1>DAC 対戦記録 <small>PoC <span id="appVersion"></span></small></h1>
@@ -114,8 +114,12 @@
     <h2>２．日別戦績 <button type="button" class="help-button" data-help="summaryHelp" aria-label="日別戦績のヘルプ">？</button></h2>
     <div id="summaryDays" class="section-content"></div>
     </section>
+    <section data-subpanel="courses" hidden>
+    <h2>３．コース別戦績 <button type="button" class="help-button" data-help="summaryHelp" aria-label="コース別戦績のヘルプ">？</button></h2>
+    <div id="summaryCourses" class="section-content"></div>
+    </section>
     <section data-subpanel="history" hidden>
-    <h2>３．対戦相手 <button type="button" class="help-button" data-help="historyHelp" aria-label="対戦相手のヘルプ">？</button></h2>
+    <h2>４．対戦相手 <button type="button" class="help-button" data-help="historyHelp" aria-label="対戦相手のヘルプ">？</button></h2>
     <div class="section-content">
     <label>名前・エリア・店舗・チーム・メモで絞り込み<input id="search" type="search" aria-controls="recordList"></label>
     <details id="savedRecords" data-details-key="saved-records">
@@ -148,7 +152,7 @@
       </form>
     </dialog>
     <section data-subpanel="teams" hidden>
-    <h2>４．対戦チーム <button type="button" class="help-button" data-help="teamHelp" aria-label="対戦チームのヘルプ">？</button></h2>
+    <h2>５．対戦チーム <button type="button" class="help-button" data-help="teamHelp" aria-label="対戦チームのヘルプ">？</button></h2>
     <div class="section-content">
       <label>チーム・店舗で絞り込み<input id="opponentTeamSearch" type="search"></label>
       <details id="opponentTeams" data-details-key="opponent-teams"><summary>相手チーム・チーム所属店舗</summary>
@@ -280,7 +284,7 @@
   <button type="button" id="closeHelp">閉じる</button>
 </dialog>
 <template id="quickCsvHelp"><p>Excel未反映の保存済み記録を全件出力します。入力途中は含みません。再出力時はX列の仮No.で二重転記を確認してください。</p></template>
-<template id="summaryHelp"><p>この端末に保存された正式記録とアプリ入力記録を集計します。未保存の下書きと履歴の保持範囲外は含みません。カード合計の下に自ランク・★／PRIDE別の内訳を最新対戦日時順で表示します。時刻不明の記録は日付までで比較します。</p></template>
+<template id="summaryHelp"><p>この端末に保存された正式記録とアプリ入力記録を集計します。未保存の下書きと履歴の保持範囲外は含みません。カード合計の下に自ランク・★／PRIDE別の内訳を最新対戦日時順で表示します。時刻不明の記録は日付までで比較します。</p><p>コース別はシーズン・ラウンド・分類・コース・カードの順で展開します。分類には05_ラウンド設定のコース属性を使い、分類とコースはマスター順です。分類情報がない過去のコースは「分類未設定」に含めます。</p><p>勝率は40%以下が黄、60%が青、90%以上が紫で、中間はグラデーションです。対戦数0やExcel基準なしは着色しません。コース選択率は対象外です。</p></template>
 <template id="historyHelp"><p>正式・仮登録を含む対戦一覧を50件ずつ表示します。表の日付・自カード・相手からも絞り込めます。</p><p>「登録No.」列には仮No.または正式Data_No.を表示し、仮登録は茶色です。アプリで保存した記録は修正できますが、Excel由来の正式記録は修正できません。</p></template>
 <template id="teamHelp"><p>正式・アプリの保存済み対戦をチーム名とチーム所属店舗の組で集計し、最新対戦日時順に表示します。勝率はこの端末の保存済み記録の範囲です。対戦したメンバは展開して確認できます。同じ名前でも所属店が異なる相手は区別します。</p></template>
 <template id="masterHelp">

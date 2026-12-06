@@ -17,7 +17,7 @@
   const detailsOpen = new Map();
   const sectionTabs = {
     entry: [["round", "１．ラウンド情報"], ["card", "２．カード情報"], ["battle", "３．対戦情報"]],
-    summary: [["cards", "１．カード別"], ["days", "２．日別"], ["history", "３．対戦相手"], ["teams", "４．対戦チーム"]],
+    summary: [["cards", "１．カード別"], ["days", "２．日別"], ["courses", "３．コース別"], ["history", "４．対戦相手"], ["teams", "５．対戦チーム"]],
     settings: [["master", "１．マスター登録"], ["backup", "２．バックアップ"], ["maintenance", "３．保守・データ管理"]]
   };
   const viewerUrl = "https://pand-gthb.github.io/initialdac-round-data-auto-json-00/";
@@ -797,12 +797,29 @@
       values.forEach((value, index) => {
         const cell = document.createElement(!headings && index === 0 ? "th" : "td");
         if (!headings && index === 0) cell.scope = "row";
-        if (value instanceof Node) cell.append(value);
+        if (value instanceof Node) {
+          cell.append(value);
+          if (value instanceof HTMLElement && value.classList.contains("win-rate")) {
+            cell.style.backgroundColor = value.style.backgroundColor;
+            cell.style.color = value.style.color;
+          }
+        }
         else cell.textContent = value;
         row.append(cell);
       });
     }
     return table;
+  }
+  function winRateNode(wins, matches, text) {
+    const node = document.createElement("span");
+    node.className = "win-rate";
+    node.textContent = text;
+    const color = M.winRateColor(wins, matches);
+    if (color) {
+      node.style.backgroundColor = color.background;
+      node.style.color = color.foreground;
+    }
+    return node;
   }
   function vehicleOption(item) {
     const option = new Option(item.label, item.value);
@@ -863,8 +880,9 @@
           ["member-wins", number(member.wins)], ["member-divider", "/"],
           ["member-total", number(member.total)], ["member-rate", `（${(member.wins / member.total * 100).toFixed(1)}%）`]
         ]) {
-          const part = document.createElement("span");
-          part.className = className;
+          const part = className === "member-rate"
+            ? winRateNode(member.wins, member.total, text) : document.createElement("span");
+          part.classList.add(className);
           part.textContent = text;
           result.append(part);
         }
@@ -877,7 +895,7 @@
     };
     $("opponentTeamList").replaceChildren(pairs.length
       ? settingsTable(pairs.map(pair => [pair.team, pair.teamShop || "未登録", number(pair.wins), number(pair.total),
-        `${(pair.wins / pair.total * 100).toFixed(1)}%${pair.unknown ? `（勝敗未入力${number(pair.unknown)}）` : ""}`, members(pair)]),
+        winRateNode(pair.wins, pair.total, `${(pair.wins / pair.total * 100).toFixed(1)}%${pair.unknown ? `（勝敗未入力${number(pair.unknown)}）` : ""}`), members(pair)]),
       ["チーム名", "所属店舗", "勝数", "対戦数", "勝率", "対戦したメンバ"])
       : document.createTextNode("該当する相手チームの記録はありません。"));
   }
@@ -1205,11 +1223,16 @@
       .some(text => text.normalize("NFKC").includes("ブレフラ"));
     for (const id of ["field-behavior", "manual-behavior"]) $(id).classList.toggle("brake-flash", brakeFlash);
     const excel = M.excelHistoryStats(state.records, state.draft.values, state.settings.shopAliases, state.draft.id, records);
-    const format = stats => `${stats.wins}勝 / ${stats.matches}戦（${Math.round(stats.wins / stats.matches * 100)}%）`;
-    $("opponentResult").textContent = (excel.total
-      ? `Excel基準：全体 ${format(excel.total)}　コース ${excel.course ? format(excel.course) : "基準なし"}`
-      : `Excel基準：${excel.reason}（相手名は着色されません）`) +
-      `\n前回対戦日 ${previous ? previous.values.date : "なし"}`;
+    const format = stats => {
+      const result = document.createElement("span");
+      result.append(`${stats.wins}勝 / ${stats.matches}戦`,
+        winRateNode(stats.wins, stats.matches, `（${Math.round(stats.wins / stats.matches * 100)}%）`));
+      return result;
+    };
+    $("opponentResult").replaceChildren(...(excel.total
+      ? ["Excel基準：全体 ", format(excel.total), "　コース ", excel.course ? format(excel.course) : "基準なし"]
+      : [`Excel基準：${excel.reason}（相手名は着色されません）`]),
+      `\n前回対戦日 ${previous ? previous.values.date : "なし"}`);
     const color = excel.total && M.winRateColor(excel.total.wins, excel.total.matches);
     $("field-opponent").style.backgroundColor = color?.background || "";
     $("field-opponent").style.color = color?.foreground || "";
@@ -1241,17 +1264,18 @@
   }
   function renderSummary() {
     const cards = cardNames();
-    const seasons = M.summarizePivot(state.records, cards);
+    const seasons = M.summarizePivot(state.records, cards, state.settings.catalog?.common.courses);
     const number = value => value.toLocaleString("ja-JP");
     const rate = stats => stats.total ? `${(stats.wins / stats.total * 100).toFixed(1)}%` : "—";
     function resultNode(stats) {
       const result = document.createElement("span");
       result.className = "summary-result";
-      for (const text of [`${number(stats.wins)}勝`, " / ", `${number(stats.total)}戦`, `（${rate(stats)}）`]) {
+      for (const text of [`${number(stats.wins)}勝`, " / ", `${number(stats.total)}戦`]) {
         const part = document.createElement("span");
         part.textContent = text;
         result.append(part);
       }
+      result.append(winRateNode(stats.wins, stats.total, `（${rate(stats)}）`));
       if (stats.unknown) {
         const unknown = document.createElement("span");
         unknown.className = "summary-unknown";
@@ -1279,7 +1303,8 @@
           label: [rank.name || "ランク未入力", C.formatStars(rank.stars)].filter(Boolean).join(" "), stats: rank }))
       ]);
       const table = settingsTable(entries.map(entry => [
-        entry.label === "合計" ? entry.card || "未入力" : "", entry.label, number(entry.stats.wins), number(entry.stats.total), rate(entry.stats), number(entry.stats.unknown)
+        entry.label === "合計" ? entry.card || "未入力" : "", entry.label, number(entry.stats.wins), number(entry.stats.total),
+        winRateNode(entry.stats.wins, entry.stats.total, rate(entry.stats)), number(entry.stats.unknown)
       ]), ["カード", "自ランク・★／PRIDE", "勝数", "戦数", "勝率", "未入力"]);
       table.classList.add("summary-table");
       Array.from(table.tBodies[0].rows).forEach((row, index) => {
@@ -1292,7 +1317,18 @@
       wrapper.append(table);
       parent.append(wrapper);
     }
-    for (const [id, kind] of [["summaryCards", "card"], ["summaryDays", "day"]]) {
+    function courseGroups(parent, groups, key, initiallyOpen) {
+      for (const group of groups) {
+        const groupDetails = expandable(parent, JSON.stringify([...key, group.name]),
+          group.name || "分類未設定", group, initiallyOpen);
+        for (const course of group.courses) {
+          const courseDetails = expandable(groupDetails, JSON.stringify([...key, group.name, course.name]),
+            course.name || "コース未入力", course, false);
+          cardTable(courseDetails, course.cards);
+        }
+      }
+    }
+    for (const [id, kind] of [["summaryCards", "card"], ["summaryDays", "day"], ["summaryCourses", "course"]]) {
       const container = $(id);
       container.style.setProperty("--summary-count-width", `calc(${number(state.records.length).length}ch + 1em)`);
       container.replaceChildren();
@@ -1300,19 +1336,21 @@
       current.className = "summary-current";
       const values = state.draft.values;
       const title = document.createElement("strong");
-      title.textContent = kind === "card" ? "選択中のラウンド" : "選択中の日付";
+      title.textContent = kind === "day" ? "選択中の日付" : "選択中のラウンド";
       const context = document.createElement("p");
       context.textContent = [values.season || "シーズン未入力", values.round || "ラウンド未入力",
         ...(kind === "day" ? [values.date || "日付未入力"] : [])].join(" / ");
       current.append(title, context);
-      if (values.season && values.round && (kind === "card" || values.date)) {
+      if (values.season && values.round && (kind !== "day" || values.date)) {
         const season = seasons.find(item => item.name === values.season);
         const round = season?.rounds.find(item => item.name === values.round);
-        const stats = kind === "card" ? round : round?.days.find(item => item.name === values.date);
+        const stats = kind === "day" ? round?.days.find(item => item.name === values.date) : round;
         const total = document.createElement("p");
         total.append("合計 ", resultNode(stats || { wins: 0, total: 0, unknown: 0 }));
         current.append(total);
-        if (stats?.cards.length) cardTable(current, stats.cards);
+        if (kind === "course" && stats?.courseGroups.length) {
+          courseGroups(current, stats.courseGroups, ["course-current", values.season, values.round], true);
+        } else if (kind !== "course" && stats?.cards.length) cardTable(current, stats.cards);
         else current.append(document.createTextNode("該当する保存済み記録はありません。"));
       } else {
         current.append(document.createTextNode("ラウンド情報を入力してください。"));
@@ -1331,6 +1369,7 @@
           const roundDetails = expandable(seasonDetails, JSON.stringify([kind, season.name, round.name]),
             round.name, round, current);
           if (kind === "card") cardTable(roundDetails, round.cards);
+          else if (kind === "course") courseGroups(roundDetails, round.courseGroups, [kind, season.name, round.name], current);
           else for (const day of round.days) {
             const dayDetails = expandable(roundDetails, JSON.stringify([kind, season.name, round.name, day.name]),
               day.name, day, false);

@@ -63,6 +63,7 @@
       if (!Array.isArray(list) || list.some(value => !text(value) || !value.trim())) invalid("候補リスト");
     }
     if (c.courses.some(course => typeof course.selectable !== "boolean")) invalid("コースの選択可否");
+    if (c.courses.some(course => course.courseAttribute != null && !text(course.courseAttribute))) invalid("コースの分類");
     if (c.stores.some(store => !areas.has(store.areaId))) invalid("店舗のエリア参照");
     for (const round of c.rounds) {
       if (!seasons.has(round.seasonId) || !text(round.roundLabel) ||

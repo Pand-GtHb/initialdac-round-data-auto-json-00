@@ -1,6 +1,6 @@
 "use strict";
-const CACHE = "dac-record-poc-v143";
-const ASSETS = ["./index.html", "./style.css?v=143", "./catalog.js?v=132", "./model.js?v=141", "./storage.js?v=117", "./maintenance.js?v=143", "./app.js?v=143", "./manifest.webmanifest", "./icon.svg"];
+const CACHE = "dac-record-poc-v144";
+const ASSETS = ["./index.html", "./style.css?v=144", "./catalog.js?v=144", "./model.js?v=144", "./storage.js?v=117", "./maintenance.js?v=144", "./app.js?v=144", "./manifest.webmanifest", "./icon.svg"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS)));
 });

@@ -79,6 +79,18 @@ test("card slot replacement uses vehicle IDs, preserves gaps and leaves garage a
   assert.throws(() => C.updateCardSlots(s, original.id, ["", "", "missing"]), /未登録の車種/);
 });
 
+test("course attributes accept legacy missing values and reject malformed classifications", () => {
+  const source = catalog();
+  C.validate(source);
+  source.common.courses[0].courseAttribute = "高速";
+  source.common.courses[1].courseAttribute = null;
+  C.validate(source);
+  const loaded = C.mergeMasters(settings(), C.readMasters(masterFiles(source)));
+  assert.equal(loaded.catalog.common.courses[0].courseAttribute, "高速");
+  source.common.courses[0].courseAttribute = 123;
+  assert.throws(() => C.mergeMasters(settings(), C.readMasters(masterFiles(source))), /コースの分類/);
+});
+
 test("eight masters import together and individual updates preserve unrelated settings", () => {
   const files = masterFiles(), initial = structuredClone(M.defaultSettings);
   const all = C.readMasters(files);

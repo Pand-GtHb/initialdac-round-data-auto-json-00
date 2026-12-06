@@ -190,8 +190,11 @@
   function sortCardNames(names, cardOrder) {
     return [...names].sort(cardNameComparator(cardOrder));
   }
-  function summarizePivot(records, cardOrder) {
+  function summarizePivot(records, cardOrder, courseDefinitions = []) {
     const seasons = new Map();
+    const courseOrder = new Map(courseDefinitions.map((course, index) => [course.label, index]));
+    const courseAttributes = new Map(courseDefinitions.map(course => [course.label, (course.courseAttribute || "").trim()]));
+    const attributeOrder = new Map([...new Set(courseAttributes.values())].filter(Boolean).map((name, index) => [name, index]));
     const increment = (group, win) => {
       group.total++;
       if (win === "1") group.wins++;
@@ -216,17 +219,27 @@
     for (const record of records) {
       const { values } = record;
       const season = get(seasons, values.season, name => ({ ...group(name), rounds: new Map() }));
-      const round = get(season.rounds, values.round, name => ({ ...group(name), cards: new Map(), days: new Map() }));
+      const round = get(season.rounds, values.round, name => ({
+        ...group(name), cards: new Map(), days: new Map(), courseGroups: new Map()
+      }));
       const card = get(round.cards, values.card, rankCard);
       const day = get(round.days, values.date, name => ({ ...group(name), cards: new Map() }));
       const dayCard = get(day.cards, values.card, rankCard);
-      for (const item of [season, round, card, day, dayCard]) increment(item, values.win);
+      const courseGroup = get(round.courseGroups, courseAttributes.get(values.course) || "", name => ({
+        ...group(name), courses: new Map()
+      }));
+      const course = get(courseGroup.courses, values.course, name => ({ ...group(name), cards: new Map() }));
+      const courseCard = get(course.cards, values.card, rankCard);
+      for (const item of [season, round, card, day, dayCard, courseGroup, course, courseCard]) increment(item, values.win);
       incrementRank(card, record);
       incrementRank(dayCard, record);
+      incrementRank(courseCard, record);
     }
     const byName = (a, b) => a.name.localeCompare(b.name, "ja", { numeric: true });
     const compareCardNames = cardNameComparator(cardOrder);
     const byCard = (a, b) => compareCardNames(a.name, b.name);
+    const byOrder = order => (a, b) =>
+      (order.get(a.name) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.name) ?? Number.MAX_SAFE_INTEGER) || byName(a, b);
     const cards = map => [...map.values()].sort(byCard).map(card => ({
       ...card, ranks: [...card.ranks.values()].sort((a, b) => b.latestAt.localeCompare(a.latestAt))
     }));
@@ -242,6 +255,12 @@
       rounds: [...season.rounds.values()].sort(byRound).map(round => ({
         ...round,
         cards: cards(round.cards),
+        courseGroups: [...round.courseGroups.values()].sort(byOrder(attributeOrder)).map(courseGroup => ({
+          ...courseGroup,
+          courses: [...courseGroup.courses.values()].sort(byOrder(courseOrder)).map(course => ({
+            ...course, cards: cards(course.cards)
+          }))
+        })),
         days: [...round.days.values()].sort(byName).map(day => ({
           ...day, cards: cards(day.cards)
         }))
