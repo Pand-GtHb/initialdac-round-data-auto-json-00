@@ -7,7 +7,6 @@
   const maintenance = RecordMaintenance;
   const $ = id => document.getElementById(id);
   $("appVersion").textContent = `V${maintenance.version}`;
-  $("footerVersion").textContent = `PoC V${maintenance.version}`;
   let state, db, revision = 0, pending = 0, failure = null, busy = false, opponentEdited = false;
   let resetComplete = false;
   let historyPage = 0;
@@ -62,7 +61,8 @@
   }
   function persistenceStatus() {
     $("status").textContent = failure ? "保存失敗：救出用JSONを保存してください"
-      : pending ? "端末内に保存中…（完了前に閉じないでください）" : "端末内保存済み・サーバー未同期";
+      : pending ? "端末内に保存中…（完了前に閉じないでください）" : "";
+    $("status").hidden = !failure && !pending;
   }
   function persist(snapshot = structuredClone(state)) {
     if (resetComplete) return Promise.reject(new Error("初期化済みです。アプリを開き直してください。"));
@@ -810,15 +810,16 @@
     }
     return table;
   }
+  function colorWinRate(node, wins, matches) {
+    const color = M.winRateColor(wins, matches);
+    node.style.backgroundColor = color?.background || "";
+    node.style.color = color?.foreground || "";
+  }
   function winRateNode(wins, matches, text) {
     const node = document.createElement("span");
     node.className = "win-rate";
     node.textContent = text;
-    const color = M.winRateColor(wins, matches);
-    if (color) {
-      node.style.backgroundColor = color.background;
-      node.style.color = color.foreground;
-    }
+    colorWinRate(node, wins, matches);
     return node;
   }
   function vehicleOption(item) {
@@ -873,7 +874,12 @@
       for (const member of pair.members) {
         const item = document.createElement("li");
         const name = document.createElement("span");
-        name.textContent = [member.opponent, member.homeShop, [member.rank, C.formatStars(member.stars)].filter(Boolean).join(" ")].filter(Boolean).join("　");
+        name.className = "member-identity";
+        name.append([member.opponent, member.homeShop].filter(Boolean).join("　"));
+        const rank = document.createElement("span");
+        rank.className = "member-rank";
+        rank.textContent = [member.rank, C.formatStars(member.stars)].filter(Boolean).join(" ");
+        if (rank.textContent) name.append(rank);
         const result = document.createElement("span");
         result.className = "member-result";
         for (const [className, text] of [
@@ -1289,6 +1295,7 @@
       details.className = "summary-group";
       rememberDetails(details, `summary:${key}`, initiallyOpen);
       const summary = document.createElement("summary");
+      colorWinRate(summary, stats.wins, stats.total);
       const name = document.createElement("span");
       name.textContent = label || "未入力";
       summary.append(name, resultNode(stats));
@@ -1346,7 +1353,10 @@
         const round = season?.rounds.find(item => item.name === values.round);
         const stats = kind === "day" ? round?.days.find(item => item.name === values.date) : round;
         const total = document.createElement("p");
-        total.append("合計 ", resultNode(stats || { wins: 0, total: 0, unknown: 0 }));
+        const currentStats = stats || { wins: 0, total: 0, unknown: 0 };
+        total.className = "summary-total";
+        colorWinRate(total, currentStats.wins, currentStats.total);
+        total.append("合計 ", resultNode(currentStats));
         current.append(total);
         if (kind === "course" && stats?.courseGroups.length) {
           courseGroups(current, stats.courseGroups, ["course-current", values.season, values.round], true);
@@ -1553,6 +1563,7 @@
     message.textContent = "このタブを閉じてください。再利用する場合は開き直し、マスターまたはJSONバックアップを読み込んでください。別タブに残る古い内容を救出した場合は、消去済みデータの再取込に注意してください。";
     main.replaceChildren(heading, message, $("status").closest("footer"));
     $("status").textContent = "初期化完了・このタブでの入力と保存は停止しています";
+    $("status").hidden = false;
     $("error").hidden = true;
   }
   buildFields();
@@ -1726,6 +1737,7 @@
   } catch (error) {
     report(error);
     $("status").textContent = "初期化失敗：保存できないため入力を開始できません";
+    $("status").hidden = false;
     return;
   }
   $("themeToggle").onclick = () => {
