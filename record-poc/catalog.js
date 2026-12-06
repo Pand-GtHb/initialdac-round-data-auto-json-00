@@ -318,7 +318,11 @@
     if (key === "behavior") return c.behaviorCodes.map(item => item.code);
     return null;
   }
+  function formatCourseLabel(value) {
+    return value.replace(/下り/g, "下").replace(/上り/g, "上");
+  }
   function label(settings, key, value) {
+    if (key === "course") return formatCourseLabel(value);
     if (key === "myStars" || key === "opponentStars") return formatStars(value);
     if (key !== "behavior" || !settings.catalog || !value) return value;
     const item = settings.catalog.common.behaviorCodes.find(item => item.code === value);
@@ -337,7 +341,7 @@
     }
     return [...groups.values()].flatMap(labels => {
       const rows = [];
-      for (let i = 0; i < labels.length; i += 2) rows.push([labels[i], labels[i + 1] || ""]);
+      for (let i = 0; i < labels.length; i += 2) rows.push([formatCourseLabel(labels[i]), formatCourseLabel(labels[i + 1] || "")]);
       return rows;
     });
   }
@@ -361,7 +365,7 @@
     if (!settings.catalog) return [];
     const result = [];
     for (const [key, name] of [["card", "カード"], ["round", "ラウンド"], ["car", "自車種"], ["course", "コース"]]) {
-      if (values[key] && !choices(settings, key, values).includes(values[key])) result.push(`${name}「${values[key]}」は現在の設定候補外です。値は保持しています。`);
+      if (values[key] && !choices(settings, key, values).includes(values[key])) result.push(`${name}「${label(settings, key, values[key])}」は現在の設定候補外です。値は保持しています。`);
     }
     if (values.card && !selectedCard(settings, values)?.currentRank) result.push("このカードの現在ランクは未登録です。");
     if (values.date && values.season && values.round) {

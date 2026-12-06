@@ -48,7 +48,7 @@
     "battleArea", "battleShop", "behavior", "note", "win"];
   const fieldTitles = { myRank: "自ランク", myStars: "星数", behavior: "ブレフラ\n・譲り", battleArea: "対戦店舗\nエリア", teamShop: "チーム\n所属店舗",
     battleShop: "対戦店舗", homeArea: "所属店舗\nエリア", car: "自車種", opponentCar: "相手車種",
-    opponentRank: "相手ランク", opponentStars: "★・PRIDE", copiedRate: "勝率", choice: "選択権", win: "勝ち" };
+    opponentRank: "相手ランク", opponentStars: "★・PRIDE", copiedRate: "勝率", choice: "選択権", win: "勝" };
   const checkboxes = ["night", "random", "choice"];
   const lists = { card: "cards", season: "seasons", course: "courses", car: "cars", opponentCar: "cars", team: "teams", teamShop: "teamShops", round: "rounds" };
   const dropdowns = ["season", "round", "card", "myRank", "opponentRank", "battleShop", "homeShop", "teamShop", "course", "car", "opponentCar", "behavior"];
@@ -255,7 +255,7 @@
       input.id = `field-${key}`;
       if (key === "win") {
         input.type = "button";
-        input.textContent = "勝ち";
+        input.textContent = "勝";
         input.className = "win-toggle";
         input.setAttribute("aria-pressed", "false");
         input.addEventListener("click", () => {
@@ -270,7 +270,6 @@
           ? ["", ...M.prefectures].map(value => [value, value || "未入力"])
           : ["myRank", "opponentRank"].includes(key)
           ? ["", "不明", "緑◆", "青◆", "赤◆", "エメラルド", "サファイア", "ルビー", "PRIDE"].map(value => [value, value || "未入力"])
-          : key === "win" ? [["", "未入力"], ["1", "勝ち"], ["0", "負け"]]
           : [["", "未入力"], ["1", "あり"], ["0", "なし"]];
         for (const [value, text] of options) input.add(new Option(text, value));
       } else {
@@ -325,7 +324,7 @@
           const shopField = key === "battleArea" ? "battleShop" : "homeShop";
           state.draft.values[shopField] = "";
           $(`field-${shopField}`).value = "";
-          renderShopPicker(shopField);
+          renderDropdown(shopField);
         }
         if (stars) input.setCustomValidity(M.rankStarsError(state.draft.values[key === "myStars" ? "myRank" : "opponentRank"], value));
         updateContext(key, previousRank, previousStars);
@@ -559,9 +558,6 @@
       container.append(button);
     }
   }
-  function renderShopPicker(key) {
-    renderDropdown(key);
-  }
   function renderDropdown(key) {
     const value = state.draft.values[key];
     if (key === "opponentCar") {
@@ -591,9 +587,8 @@
       $("manual-opponentCar").hidden = true;
       return;
     }
-    const pairs = C.opponentTeams(state.records, state.draft.id);
-    const choices = key === "team" ? [...pairs.map(pair => pair.team), ...state.settings.teams]
-      : key === "teamShop" ? pairs.filter(pair => pair.team === state.draft.values.team).map(pair => pair.teamShop)
+    const choices = key === "teamShop" ? C.opponentTeams(state.records, state.draft.id)
+      .filter(pair => pair.team === state.draft.values.team).map(pair => pair.teamShop)
       : C.choices(state.settings, key, state.draft.values) ?? (["battleShop", "homeShop"].includes(key)
       ? state.settings.shopsByArea?.[state.draft.values[key === "battleShop" ? "battleArea" : "homeArea"]] || []
       : ["myRank", "opponentRank"].includes(key) ? ["不明", "緑◆", "青◆", "赤◆", "エメラルド", "サファイア", "ルビー", "PRIDE"]
@@ -608,7 +603,7 @@
       ? C.vehicleOptions(state.settings, values).map(vehicleOption)
       : values.map(item => new Option(C.label(state.settings, key, item), item));
     if (restrictedCourse && value && !choices.includes(value)) {
-      const previous = new Option(`候補外の前回値：${value}（選び直してください）`, value);
+      const previous = new Option(`候補外の前回値：${C.label(state.settings, key, value)}（選び直してください）`, value);
       previous.disabled = true;
       options.unshift(previous);
     }
@@ -963,7 +958,6 @@
     renderRankStars();
     for (const key of ["opponent", "team"]) $(`${key}Suggestions`).hidden = true;
     renderHistory();
-    renderCatalogWarnings();
     renderCardRoundSummary();
     renderHeaderCard();
     updateSaveWarning();
@@ -1013,7 +1007,7 @@
       label.append(caption);
       const value = record.values[key];
       let choices = null;
-      if (key === "win") choices = [["", "未入力"], ["1", "勝ち"], ["0", "負け"]];
+      if (key === "win") choices = [["", "未入力"], ["1", "勝"], ["0", "負"]];
       else if (checkboxes.includes(key)) choices = [["", "未入力"], ["1", "あり"], ["0", "なし"]];
       else if (["battleArea", "homeArea"].includes(key)) {
         choices = [...new Set([...M.prefectures, ...Object.keys(state.settings.shopsByArea || {}), value])]
@@ -1071,7 +1065,7 @@
     }
     $("recordEditor").showModal();
   }
-  function recordsTable(records, mode, matches = new Map(), filters = {}) {
+  function recordsTable(records, mode, { matches = new Map(), filters = {}, savedStats = null } = {}) {
     const opponentHistory = mode === "opponent";
     const showAffiliation = opponentHistory;
     const columns = [
@@ -1088,9 +1082,9 @@
         ["エリア：店舗"],
         ["チーム"]
       ] : []),
-      ...(!showAffiliation ? [["相手ランク", r => [r.values.opponentRank, C.formatStars(r.values.opponentStars)].filter(Boolean).join(" ")]] : []),
-      ["コース", r => r.values.course],
-      ...(!opponentHistory ? [["勝敗", r => r.values.win === "1" ? "勝ち" : r.values.win === "0" ? "負け" : "未入力"]] : []),
+      ...(!showAffiliation ? [["相手ランク", r => [r.values.opponentRank, C.formatStars(r.values.opponentStars)].filter(Boolean).join("\n")]] : []),
+      ["コース", r => C.label(state.settings, "course", r.values.course)],
+      ...(!opponentHistory ? [["勝敗", r => r.values.win === "1" ? "勝" : r.values.win === "0" ? "負" : "未入力"]] : []),
       ...(!showAffiliation ? [
         ["CNメモ・追加メモ", r => [
           r.values.nameNote ? `CN：${r.values.nameNote}` : "",
@@ -1118,7 +1112,7 @@
       const row = body.insertRow();
       row.classList.toggle("record-win", record.values.win === "1");
       row.classList.toggle("record-provisional", showAffiliation && isAppRecord(record));
-      const outcome = record.values.win === "1" ? "勝ち" : record.values.win === "0" ? "負け" : "未入力";
+      const outcome = record.values.win === "1" ? "勝" : record.values.win === "0" ? "負" : "未入力";
       const rowDetails = (showAffiliation
         ? `相手ランク：${record.values.opponentRank || "未入力"}\n★・PRIDE：${C.formatStars(record.values.opponentStars) || "未入力"}` +
           "\n"
@@ -1191,6 +1185,18 @@
           appendPair(cell, "battleArea", "battleShop");
         } else if (opponentHistory && label === "チーム") {
           appendPair(cell, "team", "teamShop");
+        } else if (!showAffiliation && label === "相手ランク") {
+          cell.classList.add("record-rank-cell");
+          cell.textContent = value(record) || "—";
+        } else if (!showAffiliation && label === "コース") {
+          cell.append(value(record) || "—");
+          const stats = savedStats.courses.get(record.values.course);
+          const rate = winRateNode(stats.wins, stats.matches,
+            `${stats.wins.toLocaleString("ja-JP")} / ${stats.matches.toLocaleString("ja-JP")}（${Math.round(stats.wins / stats.matches * 100)}%）`);
+          rate.classList.add("history-rate");
+          rate.title = "端末内の保存済み記録全体の同じ相手・コース戦績" +
+            (stats.unknown ? `（勝敗未入力${stats.unknown.toLocaleString("ja-JP")}件を対戦数に含む）` : "");
+          cell.append(rate);
         } else cell.textContent = value(record) || "—";
       }
     }
@@ -1212,8 +1218,8 @@
   function renderHistory() {
     renderCatalogWarnings();
     $("primaryFields").classList.toggle("current-win", $("field-win").getAttribute("aria-pressed") === "true");
-    const records = M.findHistory(state.records, state.draft.values, state.settings.shopAliases, state.draft.id);
-    const previous = records[0];
+    const history = M.findHistory(state.records, state.draft.values, state.settings.shopAliases);
+    const records = history.filter(record => record.id !== state.draft.id);
     const at = M.hasCurrentOpponentTime(state.draft, state.settings.shopAliases)
       ? state.draft.opponentConfirmedAt : "";
     $("opponentTimeInfo").hidden = !state.draft.values.opponent.trim();
@@ -1228,27 +1234,54 @@
     const brakeFlash = [behavior, C.label(state.settings, "behavior", behavior)]
       .some(text => text.normalize("NFKC").includes("ブレフラ"));
     for (const id of ["field-behavior", "manual-behavior"]) $(id).classList.toggle("brake-flash", brakeFlash);
-    const excel = M.excelHistoryStats(state.records, state.draft.values, state.settings.shopAliases, state.draft.id, records);
-    const format = stats => {
-      const result = document.createElement("span");
-      result.append(`${stats.wins}勝 / ${stats.matches}戦`,
-        winRateNode(stats.wins, stats.matches, `（${Math.round(stats.wins / stats.matches * 100)}%）`));
-      return result;
+    const saved = M.savedOpponentStats(state.records, state.draft.values, state.settings.shopAliases, history);
+    const identityReady = state.draft.values.opponent.trim() && state.draft.values.homeShop.trim();
+    const resultNode = (count, matches, unit, unknown = 0) => {
+      const text = `${count.toLocaleString("ja-JP")}${unit} / ${matches.toLocaleString("ja-JP")}戦` +
+        `（${matches ? `${Math.round(count / matches * 100)}%` : "—"}）`;
+      const node = winRateNode(count, matches, text);
+      node.title = unit === "回" ? "対象の相手との保存済み全対戦に対する選択権取得率"
+        : "端末内の保存済み正式・アプリ記録全体から集計" +
+          (unknown ? `（勝敗未入力${unknown.toLocaleString("ja-JP")}件を対戦数に含む）` : "");
+      return node;
     };
-    $("opponentResult").replaceChildren(...(excel.total
-      ? ["Excel基準：全体 ", format(excel.total), "　コース ", excel.course ? format(excel.course) : "基準なし"]
-      : [`Excel基準：${excel.reason}（相手名は着色されません）`]),
-      `\n前回対戦日 ${previous ? previous.values.date : "なし"}`);
-    const color = excel.total && M.winRateColor(excel.total.wins, excel.total.matches);
+    const resultRow = (title, value) => {
+      const row = document.createElement("span");
+      row.className = "history-result-row";
+      const label = document.createElement("span");
+      label.className = "history-result-label";
+      const colon = document.createElement("span");
+      colon.textContent = "：";
+      label.append(title, colon);
+      const content = document.createElement("span");
+      content.append(value);
+      row.append(label, content);
+      return row;
+    };
+    const matchContext = record => record
+      ? [M.matchDateTime(record, state.settings.shopAliases),
+        [record.values.season, record.values.round].filter(Boolean).join(" ")].filter(Boolean).join("　") : "なし";
+    $("opponentResult").replaceChildren(
+      resultRow("前回対戦", matchContext(saved.latestMatch)),
+      resultRow("勝率", identityReady
+        ? resultNode(saved.total.wins, saved.total.matches, "勝", saved.total.unknown) : "相手名と所属店を選択してください"));
+    const color = M.winRateColor(saved.total.wins, saved.total.matches);
     $("field-opponent").style.backgroundColor = color?.background || "";
     $("field-opponent").style.color = color?.foreground || "";
-    const courseMatch = M.previousCourseMatch(state.records, state.draft.values, state.settings.shopAliases, state.draft.id);
+    const courseMatch = M.previousCourseMatch(state.records, state.draft.values, state.settings.shopAliases, state.draft.id, records);
     const result = M.previousOutcome(courseMatch);
     $("field-course").classList.toggle("previous-win", result === "1");
     $("field-course").classList.toggle("previous-loss", result === "0");
-    $("courseResult").textContent = M.formatCourseResult(records, courseMatch);
+    const course = state.draft.values.course;
+    const courseStats = saved.courses.get(course) || { wins: 0, matches: 0, unknown: 0 };
+    $("courseResult").replaceChildren(
+      resultRow("前回勝", matchContext(saved.courseLastWins.get(course))),
+      resultRow("勝率", !course ? "未選択" : identityReady
+        ? resultNode(courseStats.wins, courseStats.matches, "勝", courseStats.unknown) : "相手名と所属店を選択してください"),
+      resultRow("選択率", identityReady
+        ? resultNode(saved.choice.choices, saved.choice.matches, "回") : "相手名と所属店を選択してください"));
     $("history").replaceChildren();
-    $("history").append(records.length ? recordsTable(records.slice(0, 10), "current")
+    $("history").append(records.length ? recordsTable(records.slice(0, 10), "current", { savedStats: saved })
       : document.createTextNode("該当する過去対戦はありません。"));
   }
   function updateColumnFilter(select, records, key) {
@@ -1276,12 +1309,16 @@
     function resultNode(stats) {
       const result = document.createElement("span");
       result.className = "summary-result";
+      const values = document.createElement("span");
+      values.className = "summary-values";
+      colorWinRate(values, stats.wins, stats.total);
       for (const text of [`${number(stats.wins)}勝`, " / ", `${number(stats.total)}戦`]) {
         const part = document.createElement("span");
         part.textContent = text;
-        result.append(part);
+        values.append(part);
       }
-      result.append(winRateNode(stats.wins, stats.total, `（${rate(stats)}）`));
+      values.append(winRateNode(stats.wins, stats.total, `（${rate(stats)}）`));
+      result.append(values);
       if (stats.unknown) {
         const unknown = document.createElement("span");
         unknown.className = "summary-unknown";
@@ -1295,7 +1332,6 @@
       details.className = "summary-group";
       rememberDetails(details, `summary:${key}`, initiallyOpen);
       const summary = document.createElement("summary");
-      colorWinRate(summary, stats.wins, stats.total);
       const name = document.createElement("span");
       name.textContent = label || "未入力";
       summary.append(name, resultNode(stats));
@@ -1330,7 +1366,7 @@
           group.name || "分類未設定", group, initiallyOpen);
         for (const course of group.courses) {
           const courseDetails = expandable(groupDetails, JSON.stringify([...key, group.name, course.name]),
-            course.name || "コース未入力", course, false);
+            C.label(state.settings, "course", course.name) || "コース未入力", course, false);
           cardTable(courseDetails, course.cards);
         }
       }
@@ -1355,7 +1391,6 @@
         const total = document.createElement("p");
         const currentStats = stats || { wins: 0, total: 0, unknown: 0 };
         total.className = "summary-total";
-        colorWinRate(total, currentStats.wins, currentStats.total);
         total.append("合計 ", resultNode(currentStats));
         current.append(total);
         if (kind === "course" && stats?.courseGroups.length) {
@@ -1419,7 +1454,7 @@
     const left = container.firstElementChild?.scrollLeft || 0;
     const filters = { 日付: historyDateFilter, "相手・ランク": historyOpponentFilter, 自カード: historyCardFilter };
     const focused = Object.values(filters).find(filter => filter === document.activeElement);
-    const wrapper = recordsTable(result.rows, "opponent", result.matches, filters);
+    const wrapper = recordsTable(result.rows, "opponent", { matches: result.matches, filters });
     container.replaceChildren(wrapper);
     wrapper.scrollLeft = left;
     if (focused) focused.focus({ preventScroll: true });
@@ -1432,7 +1467,8 @@
   function renderSettings() {
     renderTheme();
     for (const key of Object.keys(settingLabels)) {
-      $(`list-${key}`).replaceChildren(...(state.settings[key] || []).map(value => new Option(value, value)));
+      $(`list-${key}`).replaceChildren(...(state.settings[key] || []).map(value =>
+        new Option(key === "courses" ? C.label(state.settings, "course", value) : value, value)));
     }
     const selectedSeason = $("roundSeason").value;
     const seasons = state.settings.catalog?.common.seasons || [];

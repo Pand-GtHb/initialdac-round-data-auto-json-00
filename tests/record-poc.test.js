@@ -27,6 +27,97 @@ test("opponent win rates use all matching records and verified shop aliases", ()
   assert.deepEqual([...visibleRates], [[won, rates.get(won)]]);
 });
 
+test("saved opponent stats include all official and app records, separate courses and keep verified shop aliases", () => {
+  const first = { ...record({ opponent: "ＡＢＣ", homeShop: "旧店", course: "A", win: "1", date: "2025-12-01" }), id: "excel-datano:1" };
+  const last = record({ opponent: "ABC", homeShop: "新店", course: "A", win: "0" });
+  const unknown = record({ opponent: "ABC", homeShop: "新店", course: "B", win: "" });
+  const extra = { ...record({ opponent: "ABC", homeShop: "新店", course: "B", win: "1" }), id: "excel-datano:2" };
+  const rows = [first, last, unknown, extra,
+    record({ opponent: "OTHER", homeShop: "新店", course: "A", win: "1" }),
+    record({ opponent: "ABC", homeShop: "別店", course: "A", win: "1" })];
+  const before = structuredClone(rows);
+  const stats = M.savedOpponentStats(rows, last.values, { "旧店": "新店" });
+  assert.deepEqual(stats.total, { wins: 2, matches: 4, unknown: 1 });
+  assert.deepEqual(stats.courses.get("A"), { wins: 1, matches: 2, unknown: 0 });
+  assert.deepEqual(stats.courses.get("B"), { wins: 1, matches: 2, unknown: 1 });
+  assert.deepEqual(rows, before);
+  const empty = M.savedOpponentStats(rows, { ...last.values, homeShop: "" }, {});
+  assert.deepEqual(empty.total, { wins: 0, matches: 0, unknown: 0 });
+  assert.equal(empty.courses.size, 0);
+});
+
+test("precomputed history is reused for saved stats while course highlighting excludes the edited draft", () => {
+  const edited = { ...record({ course: "Ａ", win: "1" }), id: "editing" };
+  const previous = { ...record({ course: "A", win: "0" }), id: "previous" };
+  const rows = [previous, edited];
+  const history = M.findHistory(rows, edited.values, {});
+  const displayed = history.filter(row => row.id !== edited.id);
+  const stats = M.savedOpponentStats([], edited.values, {}, history);
+  assert.deepEqual(stats.total, { wins: 1, matches: 2, unknown: 0 });
+  assert.deepEqual([...stats.courses.keys()], ["Ａ", "A"]);
+  assert.equal(stats.courseLastWins.get("Ａ"), edited);
+  assert.equal(M.previousCourseMatch([], edited.values, {}, edited.id, displayed), previous);
+  assert.equal(M.previousCourseMatch([], { ...edited.values, course: "" }, {}, edited.id, displayed), undefined);
+});
+
+test("saved opponent stats count records beyond the ten-row history display limit", () => {
+  const rows = Array.from({ length: 12 }, (_, index) => ({
+    ...record({ course: index === 11 ? "B" : "A", win: index === 10 ? "1" : "0" }),
+    id: index < 6 ? `excel-datano:${index}` : `app:${index}`
+  }));
+  const stats = M.savedOpponentStats(rows, rows[0].values, {});
+  assert.equal(stats.total.matches, 12);
+  assert.equal(stats.total.wins, 1);
+  assert.deepEqual(stats.courses.get("A"), { wins: 1, matches: 11, unknown: 0 });
+  assert.deepEqual(stats.courses.get("B"), { wins: 0, matches: 1, unknown: 0 });
+});
+
+test("saved opponent stats use battle timestamps for the latest match and last win on each course", () => {
+  const at = (time, win, course = "A", date = "2026-12-06") => ({
+    ...record({ date, course, win }), opponentConfirmedAt: `${date}T${time}+09:00`
+  });
+  const olderWin = { ...at("23:00:00", "1", "A", "2026-12-05"), updatedAt: "2027-01-01T00:00:00Z" };
+  const rows = [at("13:00:00", "0"), olderWin, at("11:00:00", "1"),
+    at("14:00:00", ""), at("09:00:00", "1"), at("15:00:00", "1", "B")];
+  const before = structuredClone(rows);
+  const stats = M.savedOpponentStats(rows, rows[0].values, {});
+  assert.equal(M.matchDateTime(stats.latestMatch), "2026-12-06 15:00:00");
+  assert.equal(M.matchDateTime(stats.courseLastWins.get("A")), "2026-12-06 11:00:00");
+  assert.equal(M.matchDateTime(stats.courseLastWins.get("B")), "2026-12-06 15:00:00");
+  assert.deepEqual(rows, before);
+});
+
+test("saved opponent stats keep date-only history and never treat unknown outcomes as wins", () => {
+  const won = record({ date: "2026-12-05", course: "A", win: "1" });
+  const unknown = record({ date: "2026-12-06", course: "B", win: "" });
+  const backdated = { ...record({ date: "2026-12-07", course: "A", win: "1" }),
+    opponentConfirmedAt: "2026-12-08T12:30:00+09:00" };
+  const stats = M.savedOpponentStats([won, unknown, backdated], won.values, {});
+  assert.equal(M.matchDateTime(stats.latestMatch), "2026-12-07");
+  assert.equal(M.matchDateTime(stats.courseLastWins.get("A")), "2026-12-07");
+  assert.equal(stats.courseLastWins.has("B"), false);
+  const empty = M.savedOpponentStats([], won.values, {});
+  assert.equal(empty.latestMatch, null);
+  assert.equal(empty.courseLastWins.size, 0);
+});
+
+test("saved opponent context follows the actual latest records and choice counts span all courses", () => {
+  const latest = { ...record({ date: "2026-12-06", course: "B", season: "S-new", round: "2nd", win: "0", choice: "0" }),
+    opponentConfirmedAt: "2026-12-06T14:00:00+09:00" };
+  const courseWin = { ...record({ date: "2026-12-06", course: "A", season: "S-course", round: "1st", win: "1", choice: "1" }),
+    opponentConfirmedAt: "2026-12-06T08:00:00+09:00" };
+  const older = record({ date: "2026-12-05", course: "A", season: "S-old", round: "1st", win: "1", choice: "1" });
+  const rows = [latest, courseWin, older, record({ opponent: "OTHER", choice: "1" }),
+    record({ homeShop: "OTHER", choice: "1" })];
+  const before = structuredClone(rows);
+  const stats = M.savedOpponentStats(rows, { ...latest.values, course: "A", season: "DRAFT", round: "draft" }, {});
+  assert.equal(stats.latestMatch, latest);
+  assert.equal(stats.courseLastWins.get("A"), courseWin);
+  assert.deepEqual(stats.choice, { choices: 2, matches: 3 });
+  assert.deepEqual(stats.courses.get("A"), { wins: 2, matches: 2, unknown: 0 });
+  assert.deepEqual(rows, before);
+});
+
 test("Excel opponent snapshots add the baseline row once and keep app records separate", () => {
   const first = { ...record({ date: "2026-11-18", course: "A", win: "1" }), id: "excel-datano:1",
     excelHistory: { sourceRow: 10, matches: 4, wins: 3, courseMatches: 1, courseWins: 1, snapshotId: "snapshot" } };
@@ -256,10 +347,12 @@ test("course choice rate counts own selection rights across all courses for the 
   const original = structuredClone(records);
   const history = M.findHistory(records, { opponent: "ＡＢＣ", homeShop: "GiGO○○" },
     { "セガ○○": "GiGO○○" }, current.id);
-  assert.equal(M.formatCourseChoiceRate(history), "50%（2/4）");
-  assert.equal(M.formatCourseChoiceRate([selected, otherCourse, notSelected]), "67%（2/3）");
-  assert.equal(M.formatCourseChoiceRate([notSelected, unknown]), "0%（0/2）");
-  assert.equal(M.formatCourseChoiceRate([selected]), "100%（1/1）");
+  assert.deepEqual(M.courseChoiceStats(history), { choices: 2, matches: 4 });
+  assert.deepEqual(M.courseChoiceStats([]), { choices: 0, matches: 0 });
+  assert.equal(M.formatCourseChoiceRate(history), "2 / 4（50%）");
+  assert.equal(M.formatCourseChoiceRate([selected, otherCourse, notSelected]), "2 / 3（67%）");
+  assert.equal(M.formatCourseChoiceRate([notSelected, unknown]), "0 / 2（0%）");
+  assert.equal(M.formatCourseChoiceRate([selected]), "1 / 1（100%）");
   assert.equal(M.formatCourseChoiceRate([]), "");
   assert.deepEqual(records, original);
 });
@@ -267,9 +360,9 @@ test("course choice rate counts own selection rights across all courses for the 
 test("course result shows selection rate first and keeps missing-history and loss behavior", () => {
   const won = record({ date: "2026-11-15", choice: "0", win: "1" });
   const lost = record({ date: "2026-11-14", choice: "1", win: "" });
-  assert.equal(M.formatCourseResult([won], won), "コース選択率0%（0/1）　前回勝ち 2026-11-15");
-  assert.equal(M.formatCourseResult([won, lost], lost), "コース選択率50%（1/2）　前回負け 2026-11-14");
-  assert.equal(M.formatCourseResult([won], undefined), "コース選択率0%（0/1）　過去記録なし");
+  assert.equal(M.formatCourseResult([won], won), "コース選択率 0 / 1（0%）　前回勝 2026-11-15");
+  assert.equal(M.formatCourseResult([won, lost], lost), "コース選択率 1 / 2（50%）　前回負 2026-11-14");
+  assert.equal(M.formatCourseResult([won], undefined), "コース選択率 0 / 1（0%）　過去記録なし");
   assert.equal(M.formatCourseResult([], undefined), "過去記録なし");
 });
 

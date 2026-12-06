@@ -39,6 +39,19 @@ function catalog() {
   };
 }
 function settings() { return C.merge(structuredClone(M.defaultSettings), catalog()); }
+test("course direction labels are shortened only for display, not choices or stored notes", () => {
+  const bundle = catalog();
+  bundle.common.courses[0].label = "秋名：下り";
+  bundle.common.courses[1].label = "秋名：上り";
+  const s = C.merge(structuredClone(M.defaultSettings), bundle);
+  const before = structuredClone(s);
+  assert.equal(C.label(s, "course", "秋名：下り"), "秋名：下");
+  assert.equal(C.label(s, "course", "秋名：上り"), "秋名：上");
+  assert.deepEqual(C.roundCourseRows(bundle.common.courses, ["c1", "c2"]), [["秋名：下", "秋名：上"]]);
+  assert.deepEqual(C.choices(s, "course", { season: "S1", round: "1st" }), ["秋名：下り"]);
+  assert.equal(C.label(s, "note", "下りで勝ち、上りで負け"), "下りで勝ち、上りで負け");
+  assert.deepEqual(s, before);
+});
 function cardEdit(s, id = "card1") {
   const card = s.catalog.personal.cards.find(item => item.id === id);
   return { ...C.profiles(s).find(item => item.id === id),

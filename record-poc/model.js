@@ -96,17 +96,19 @@
   function winRateText(wins, total) {
     return `${Math.round(wins / total * 100)}%（${wins}/${total}）`;
   }
+  function courseChoiceStats(records) {
+    return { choices: records.filter(record => record.values.choice === "1").length, matches: records.length };
+  }
   function formatCourseChoiceRate(records) {
-    if (!records.length) return "";
-    const choices = records.filter(record => record.values.choice === "1").length;
-    return `${Math.round(choices / records.length * 100)}%（${choices}/${records.length}）`;
+    const { choices, matches } = courseChoiceStats(records);
+    return matches ? `${choices} / ${matches}（${Math.round(choices / matches * 100)}%）` : "";
   }
   function formatCourseResult(records, courseMatch) {
     const choiceRate = formatCourseChoiceRate(records);
     const previous = courseMatch
-      ? `${previousOutcome(courseMatch) === "1" ? "前回勝ち" : "前回負け"} ${courseMatch.values.date}`
+      ? `${previousOutcome(courseMatch) === "1" ? "前回勝" : "前回負"} ${courseMatch.values.date}`
       : "過去記録なし";
-    return choiceRate ? `コース選択率${choiceRate}　${previous}` : previous;
+    return choiceRate ? `コース選択率 ${choiceRate}　${previous}` : previous;
   }
   function searchText(value) {
     return value.normalize("NFKC").trim().toLowerCase();
@@ -206,14 +208,12 @@
       return map.get(name);
     };
     const rankCard = name => ({ ...group(name), ranks: new Map() });
-    const incrementRank = (card, record) => {
-      const { values } = record;
-      const key = JSON.stringify([values.myRank, Catalog.normalizeStars(values.myStars)]);
+    const incrementRank = (card, values, stars, at) => {
+      const key = JSON.stringify([values.myRank, stars]);
       const rank = get(card.ranks, key, () => ({
-        ...group(values.myRank), stars: Catalog.normalizeStars(values.myStars), latestAt: ""
+        ...group(values.myRank), stars, latestAt: ""
       }));
       increment(rank, values.win);
-      const at = matchDateTime(record);
       if (at > rank.latestAt) rank.latestAt = at;
     };
     for (const record of records) {
@@ -231,9 +231,11 @@
       const course = get(courseGroup.courses, values.course, name => ({ ...group(name), cards: new Map() }));
       const courseCard = get(course.cards, values.card, rankCard);
       for (const item of [season, round, card, day, dayCard, courseGroup, course, courseCard]) increment(item, values.win);
-      incrementRank(card, record);
-      incrementRank(dayCard, record);
-      incrementRank(courseCard, record);
+      const stars = Catalog.normalizeStars(values.myStars);
+      const at = matchDateTime(record);
+      incrementRank(card, values, stars, at);
+      incrementRank(dayCard, values, stars, at);
+      incrementRank(courseCard, values, stars, at);
     }
     const byName = (a, b) => a.name.localeCompare(b.name, "ja", { numeric: true });
     const compareCardNames = cardNameComparator(cardOrder);
@@ -269,13 +271,18 @@
   }
   function summarizeTeams(records, aliases = {}) {
     const teams = new Map();
-    for (const record of [...records].sort((a, b) => matchDateTime(b, aliases).localeCompare(matchDateTime(a, aliases)))) {
+    const times = new Map();
+    const time = record => {
+      if (!times.has(record)) times.set(record, matchDateTime(record, aliases));
+      return times.get(record);
+    };
+    for (const record of [...records].sort((a, b) => time(b).localeCompare(time(a)))) {
       const { values } = record;
       if (!values.team.trim()) continue;
       const key = JSON.stringify([values.team, values.teamShop]);
       if (!teams.has(key)) teams.set(key, {
         team: values.team, teamShop: values.teamShop, wins: 0, total: 0, unknown: 0,
-        latestAt: matchDateTime(record, aliases), members: new Map()
+        latestAt: time(record), members: new Map()
       });
       const team = teams.get(key);
       team.total++;
@@ -286,7 +293,7 @@
       if (!team.members.has(identity)) team.members.set(identity, {
         opponent: values.opponent, homeShop: values.homeShop,
         rank: values.opponentRank, stars: values.opponentStars,
-        latestAt: matchDateTime(record, aliases), wins: 0, total: 0, unknown: 0
+        latestAt: time(record), wins: 0, total: 0, unknown: 0
       });
       const member = team.members.get(identity);
       member.total++;
@@ -448,15 +455,11 @@
     if (!settings || typeof settings !== "object") throw new Error("設定が不正です。");
     if (settings.theme !== undefined && !["light", "dark"].includes(settings.theme)) throw new Error("画面配色が不正です。");
     if (settings.catalog !== undefined) Catalog.validate(settings.catalog);
-    for (const key of ["cards", "courses", "cars", "teams", "rounds"]) {
+    // Preserve which invalid list is reported first.
+    for (const key of ["cards", "teamShops", "seasons", "courses", "cars", "teams", "rounds"]) {
+      if (["teamShops", "seasons"].includes(key) && settings[key] === undefined) continue;
       if (!Array.isArray(settings[key]) || settings[key].some(v => typeof v !== "string")) {
         throw new Error(`${key} は文字列の配列にしてください。`);
-      }
-      for (const key of ["teamShops", "seasons"]) {
-        if (settings[key] !== undefined && (!Array.isArray(settings[key]) ||
-            settings[key].some(value => typeof value !== "string"))) {
-          throw new Error(`${key} は文字列の配列にしてください。`);
-        }
       }
     }
     const aliases = settings.shopAliases;
@@ -592,6 +595,34 @@
       shopKey(r.values.homeShop, aliases) === shop).sort((a, b) =>
       b.values.date.localeCompare(a.values.date) || (b.updatedAt || "").localeCompare(a.updatedAt || ""));
   }
+  function savedOpponentStats(records, values, aliases, history = findHistory(records, values, aliases)) {
+    const total = { wins: 0, matches: 0, unknown: 0 };
+    const courses = new Map();
+    const courseLastWins = new Map();
+    const courseLastWinTimes = new Map();
+    let latestMatch = null;
+    let latestAt = "";
+    for (const record of history) {
+      const { course, win } = record.values;
+      const at = matchDateTime(record, aliases);
+      if (at > latestAt) {
+        latestAt = at;
+        latestMatch = record;
+      }
+      const previousWin = courseLastWins.get(course);
+      if (win === "1" && (!previousWin || at > courseLastWinTimes.get(course))) {
+        courseLastWins.set(course, record);
+        courseLastWinTimes.set(course, at);
+      }
+      if (!courses.has(course)) courses.set(course, { wins: 0, matches: 0, unknown: 0 });
+      for (const stats of [total, courses.get(course)]) {
+        stats.matches++;
+        if (win === "1") stats.wins++;
+        else if (win !== "0") stats.unknown++;
+      }
+    }
+    return { total, courses, latestMatch, courseLastWins, choice: courseChoiceStats(history) };
+  }
   function excelHistoryStats(records, values, aliases, excludeId, matches = findHistory(records, values, aliases, excludeId)) {
     const official = matches.filter(record => record.id.startsWith("excel-datano:"));
     const local = matches.filter(record => !record.id.startsWith("excel-datano:"));
@@ -687,9 +718,9 @@
     result[index] = edited;
     return result;
   }
-  function previousCourseMatch(records, values, aliases, excludeId) {
+  function previousCourseMatch(records, values, aliases, excludeId, matches) {
     if (!values.course.trim()) return undefined;
-    return findHistory(records, values, aliases, excludeId)
+    return (matches ?? findHistory(records, values, aliases, excludeId))
       .find(record => searchText(record.values.course) === searchText(values.course));
   }
   function previousOutcome(record) {
@@ -1005,7 +1036,7 @@
     if (/^\s*'(?=[=+\-@])/.test(value)) return value.replace(/^(\s*)'/, "$1");
     return value;
   }
-  const api = { fields, defaultSettings, prefectures, recordSearchMatches, recordHistoryPage, opponentNameFilter, searchHighlightParts, formatWinRate, opponentWinRates, excelHistoryStats, missingExcelBaselines, winRateColor, formatCourseChoiceRate, formatCourseResult, playerSuggestions, applyPlayerCandidate, applyUnknownPlayer, syncDefaultOpponentRank, rankStarsError, adjustRankStars, teamSuggestions, newDraft, hasMatchDraft, withCourse, summarizeMatches, summarizePivot, summarizeTeams, sortCardNames, startOpponentTime, captureOpponentTime, hasCurrentOpponentTime, matchDateTime, normalizeName, shopKey, parsePaste, applyPaste, applyPasteWithHistory, mergeTemporaryCounters, nextTemporaryNo,
+  const api = { fields, defaultSettings, prefectures, recordSearchMatches, recordHistoryPage, opponentNameFilter, searchHighlightParts, formatWinRate, opponentWinRates, savedOpponentStats, excelHistoryStats, missingExcelBaselines, winRateColor, courseChoiceStats, formatCourseChoiceRate, formatCourseResult, playerSuggestions, applyPlayerCandidate, applyUnknownPlayer, syncDefaultOpponentRank, rankStarsError, adjustRankStars, teamSuggestions, newDraft, hasMatchDraft, withCourse, summarizeMatches, summarizePivot, summarizeTeams, sortCardNames, startOpponentTime, captureOpponentTime, hasCurrentOpponentTime, matchDateTime, normalizeName, shopKey, parsePaste, applyPaste, applyPasteWithHistory, mergeTemporaryCounters, nextTemporaryNo,
     validateSettings, validateDraft, validateRecord, validateBackup, withoutCardNumbers, findHistory, previousCourseMatch, previousOutcome, upsert, editAppRecord, mergeHistory, replaceHistory, toCsv, toImportCsv, toExcelCsv, toCardSlotsCsv, mergeImportCsv };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RecordModel = api;
