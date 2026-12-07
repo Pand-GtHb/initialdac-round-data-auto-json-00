@@ -268,6 +268,26 @@ test("copy save failures notify explicitly and never report successful persisten
   }
 });
 
+test("record send history reports uninitialized, transaction start and abort failures", () => {
+  for (const failure of ["uninitialized", "start", "abort"]) {
+    const errors = [];
+    const tx = { error: new Error("database full"), objectStore: () => ({ put() {} }) };
+    const db = failure === "uninitialized" ? null : {
+      transaction() {
+        if (failure === "start") throw new Error("transaction unavailable");
+        return tx;
+      }
+    };
+    p.setLogDB(null);
+    p.logEvent("record-send", { requestId: "test", outcome: "pending" }, {
+      db, onError: message => errors.push(message)
+    });
+    if (failure === "abort") tx.onabort();
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /送信履歴/);
+  }
+});
+
 test("startup and copy-save cleanup enforce the same 14-day policy", async () => {
   const fs = require("node:fs");
   const vm = require("node:vm");

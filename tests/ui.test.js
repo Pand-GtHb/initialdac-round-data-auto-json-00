@@ -146,12 +146,13 @@ test("player rows display and copy names and shops containing HTML and quotes li
       .replace(/&gt;/g, '>').replace(/&amp;/g, '&'));
   assert.equal(handlers.length, 3);
   const calls = [];
-  context.copyToClipboard = (...args) => calls.push(args);
+  context.event = {};
+  context.handlePlayerAction = (_event, ...args) => calls.push(args);
   for (const handler of handlers) vm.runInContext(handler, context);
   assert.deepEqual(calls, [
-    [`★★★★★★\t${player.name}\tArea & <North>\t${player.shopname}`, player.name, player.shopname],
-    [player.name, player.name, player.shopname],
-    [player.shopname, player.name, player.shopname]
+    [`★★★★★★\t${player.name}\tArea & <North>\t${player.shopname}`, player.name, player.shopname, "four"],
+    [player.name, player.name, player.shopname, "name"],
+    [player.shopname, player.name, player.shopname, "shop"]
   ]);
 });
 
@@ -236,6 +237,9 @@ test("allowLog correctly filters noise logs while allowing essential messages", 
   assert.equal(allowLog("Timeout発生"), true);
   assert.equal(allowLog("候補生成: Base=10"), true);
   assert.equal(allowLog("更新監視を開始しました"), true);
+  assert.equal(allowLog("[記録連携] 反映しました。対戦はまだ保存されていません。", "info"), true);
+  assert.equal(allowLog("[記録連携] 反映をキャンセルしました。", "warn"), true);
+  assert.equal(allowLog("別の警告", "warn"), false);
 });
 
 test("browser entry loads UI globals in correct order", () => {

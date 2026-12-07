@@ -1,7 +1,7 @@
 (function (root) {
   "use strict";
-  const version = 151;
-  const currentCache = `dac-record-poc-v${version}`;
+  const version = "000";
+  const currentCache = "dac-record-poc-v155";
   const isAppCache = name => /^dac-record-poc-v\d+$/.test(name);
   async function cacheNames() {
     if (!root.caches) throw new Error("このブラウザではアプリ用キャッシュを確認できません。");
@@ -64,7 +64,7 @@
     }
     for (const name of names) await root.caches.delete(name);
   }
-  const api = { version, cacheNames, cleanOldCaches, clearOffline };
+  const api = { version, currentCache, cacheNames, cleanOldCaches, clearOffline };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RecordMaintenance = api;
 })(globalThis);

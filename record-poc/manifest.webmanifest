@@ -1,6 +1,6 @@
 {
   "id": "./",
-  "name": "DAC 対戦記録 PoC",
+  "name": "DAC Data Recorder",
   "short_name": "DAC記録",
   "lang": "ja",
   "start_url": "./index.html",

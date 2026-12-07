@@ -13,7 +13,7 @@
   const mapRankKeyToTierKey = ViewerDomain.mapRankKeyToTierKey || (k => k?.startsWith?.("P_") ? "PRIDE" : k);
   const R6_PRIDE_FREQUENCY_STORAGE_KEY = ViewerPersistence.R6_PRIDE_FREQUENCY_STORAGE_KEY || "viewer_r6_pride_frequency_ledger";
   const LOG_STORAGE_LIMITS = ViewerPersistence.LOG_STORAGE_LIMITS || { copyEvents: 50 };
-  const MATCHING_SCRIPT_VERSION = "matching-policy-v12-day-relative-area-20261116";
+  const MATCHING_SCRIPT_VERSION = "matching-policy-v13-battle-area-shadow";
 
   const HISTORICAL_RELIABILITY_K = 100;
   const HISTORICAL_CANDIDATE_COUNT_ALPHA = 0.35;
@@ -566,7 +566,7 @@
         continue;
       }
 
-      const area = String(player?.area ?? "");
+      const area = player?.__recordOnly ? "" : String(player?.area ?? "");
       overallByArea[area] = Number(overallByArea[area] ?? 0) + 1;
 
       if (!bucketByArea[bucket]) {
@@ -619,8 +619,8 @@
     const area = String(player?.area ?? "");
     const bucket = getMatchingSlotBucketKey(getPlayerRankKey(player));
 
-    const areaTotalCount = Number(context?.overallByArea?.[area] ?? 0);
-    const areaBucketCount = Number(context?.bucketByArea?.[bucket]?.[area] ?? 0);
+    const areaTotalCount = player?.__recordOnly ? 0 : Number(context?.overallByArea?.[area] ?? 0);
+    const areaBucketCount = player?.__recordOnly ? 0 : Number(context?.bucketByArea?.[bucket]?.[area] ?? 0);
     const bucketTotal = Number(context?.bucketTotals?.[bucket] ?? 0);
 
     const bucketDensity = Math.sqrt(
@@ -635,7 +635,7 @@
       ? bucketTotal / (bucketTotal + smoothingSampleSize)
       : 0;
 
-    const areaDensity = clamp(
+    const areaDensity = player?.__recordOnly ? 0 : clamp(
       bucketTrust * bucketDensity + (1 - bucketTrust) * totalDensity,
       0,
       1
@@ -773,14 +773,15 @@
 
   function applyCandidateAreaHistoryBoost(
     candidates,
-    { assignSlotRanks: shouldAssignSlotRanks = false, scoringConfig = null, copyAreaHistory = null } = {}
+    { assignSlotRanks: shouldAssignSlotRanks = false, scoringConfig = null, copyAreaHistory = null,
+      areaField = "area" } = {}
   ) {
     const boostConfig = getRecentAreaBoostConfig(scoringConfig);
     const context = buildCopyAreaHistoryContext(copyAreaHistory, boostConfig);
 
     for (const player of candidates ?? []) {
       const detail = player.__detail ?? {};
-      const area = String(player.area ?? "");
+      const area = String(player[areaField] ?? "");
       const recentCount5 = Number(context.recent5Counts[area] ?? 0);
       const recentCount10 = Number(context.recent10Counts[area] ?? 0);
       const recentCountWindow = Number(context.recentWindowCounts[area] ?? 0);
@@ -1816,7 +1817,7 @@
     }));
   }
 
-  function buildShadowAreaContext(pool, copyAreaHistory, evaluationTimeMs, settings) {
+  function buildShadowAreaContext(pool, copyAreaHistory, evaluationTimeMs, settings, areaField = "area") {
     const dayKey = ViewerPersistence.buildDailyKey(new Date(evaluationTimeMs), 540);
     const history = copyAreaHistory.filter(record =>
       Number.isFinite(record.t) && record.t <= evaluationTimeMs &&
@@ -1826,34 +1827,38 @@
     const areaCounts = new Map();
     const observedCounts = new Map();
     for (const p of pool) {
-      const area = String(p.area ?? "");
+      const area = String(p[areaField] ?? "");
+      if (areaField !== "area" && !area) continue;
       areaCounts.set(area, (areaCounts.get(area) ?? 0) + 1);
     }
     for (const record of history) {
       const area = String(record.area);
       observedCounts.set(area, (observedCounts.get(area) ?? 0) + 1);
     }
+    const populationCount = areaField === "area" ? pool.length :
+      [...areaCounts.values()].reduce((sum, count) => sum + count, 0);
     const details = new Map([...areaCounts].map(([area, count]) => {
-      const expected = history.length * count / Math.max(1, pool.length);
+      const expected = history.length * count / Math.max(1, populationCount);
       const observed = observedCounts.get(area) ?? 0;
       const boost = area
         ? 1 + settings.weight * clamp((observed - expected) / (expected + settings.smoothingCount), 0, 1)
         : 1;
       return [area, { expected, observed, boost }];
     }));
-    return { dayKey, sampleCount: history.length, areaCounts, observedCounts, details };
+    return { dayKey, sampleCount: history.length, populationCount, areaCounts, observedCounts, details };
   }
 
   function applyCandidateDayRelativeAreaBoost(candidates, {
     scoringConfig = getState()?.scoringConfig, copyAreaHistory = getState()?.copyAreaHistory ?? [],
-    evaluationTimeMs
+    evaluationTimeMs, areaField = "area"
   } = {}) {
     if (!scoringConfig?.candidateSelection?.areaBoost?.dayRelativeEnabled) return;
     const context = buildShadowAreaContext(
-      candidates, copyAreaHistory, evaluationTimeMs, scoringConfig.experimental.dayRelativeArea);
+      candidates, copyAreaHistory, evaluationTimeMs, scoringConfig.experimental.dayRelativeArea, areaField);
     for (const player of candidates) {
       const detail = player.__detail;
-      const { expected, observed, boost } = context.details.get(String(player.area ?? ""));
+      const { expected, observed, boost } = context.details.get(String(player[areaField] ?? "")) ??
+        { expected: null, observed: null, boost: 1 };
       const slotScore = getCandidateSlotScore(player) /
         Math.max(Number(detail.recentAreaAppliedBoost ?? 1), Number.EPSILON) * boost;
       detail.recentAreaAppliedBoost = boost;
@@ -1872,13 +1877,21 @@
   }
 
   function evaluateShadowCandidateComparison(pool, {
-    variant, scoringConfig, slotPlan = [], copyAreaHistory = [], evaluationTimeMs
+    variant, scoringConfig, slotPlan = [], copyAreaHistory = [], evaluationTimeMs,
+    historySource = "prior-normal-copies", areaField = "area", battleAreaWeight
   }, context) {
     const policy = SCORING_POLICY_COMPARISONS.find(entry => entry.variant === variant);
-    if (!policy && !["dayRelativeArea", "yellowPhase"].includes(variant)) {
+    if (!policy && !["dayRelativeArea", "battleArea", "yellowPhase"].includes(variant)) {
       throw new Error(`Unknown diagnostic variant: ${variant}`);
     }
-    const settings = policy ? { enabled: true, ...policy } : scoringConfig.experimental[variant];
+    const settings = policy ? { enabled: true, ...policy } : variant === "battleArea"
+      ? { ...scoringConfig.experimental.dayRelativeArea, weight: battleAreaWeight }
+      : scoringConfig.experimental[variant];
+    if (variant === "battleArea" &&
+        (!Number.isFinite(settings.weight) || settings.weight < 0 || settings.weight > 1 ||
+          areaField !== "__battleArea")) {
+      throw new Error("対戦エリア比較の重みが不正です。");
+    }
     if (!settings.enabled) return { status: "disabled", parameters: { ...settings }, selected: [] };
 
     const phasePolicyEnabled = policy &&
@@ -1911,11 +1924,11 @@
       }
     }
 
-    const isArea = variant === "dayRelativeArea" || policy?.area === "day-only";
+    const isArea = variant === "dayRelativeArea" || variant === "battleArea" || policy?.area === "day-only";
     let dayArea = null;
     if (isArea) {
       dayArea = context.dayArea ??= buildShadowAreaContext(
-        pool, copyAreaHistory, evaluationTimeMs, scoringConfig.experimental.dayRelativeArea);
+        pool, copyAreaHistory, evaluationTimeMs, scoringConfig.experimental.dayRelativeArea, areaField);
     }
     let recentHistory = null;
     if (policy?.area?.includes("recent") || policy?.area === "without-day") {
@@ -1970,14 +1983,15 @@
         if (policy.area) {
           basic = ["basic-recent", "without-day"].includes(policy.area) ? basic : 1;
           recent = 1;
-          const area = String(p.area ?? "");
+          const area = String(p[areaField] ?? "");
           if (recentHistory && area) {
             const weight = withoutDayConfig ? withoutDayConfig.weight : recentHistory.config.weight;
             recent = 1 + weight * Math.sqrt(
               Number(recentHistory.recentWindowCounts[area] ?? 0) / recentHistory.config.windowSize);
           }
           if (policy.area === "day-only") {
-            const { boost, expected, observed } = dayArea.details.get(area);
+            const { boost, expected, observed } = dayArea.details.get(area) ??
+              { boost: 1, expected: null, observed: null };
             recent = boost;
             d.diagnosticAreaExpectedCount = expected;
             d.diagnosticAreaObservedCount = observed;
@@ -1994,9 +2008,20 @@
         }
         d.slotScore = d.realtimeBoost * d.pinkMismatchBoostFactor * effective *
           basic * d.prideBandPriorWeight * recent;
+      } else if (variant === "battleArea") {
+        const area = String(p[areaField] ?? "");
+        const observed = area ? dayArea.observedCounts.get(area) ?? 0 : 0;
+        const boost = area ? 1 + settings.weight * observed /
+          (dayArea.sampleCount + settings.smoothingCount) : 1;
+        d.slotScore = getCandidateSlotScore(p) / (d.recentAreaAppliedBoost ?? 1) * boost;
+        d.recentAreaCounterfactualBoostWindow = boost;
+        d.recentAreaAppliedBoost = boost;
+        d.diagnosticAreaExpectedCount = null;
+        d.diagnosticAreaObservedCount = area ? observed : null;
       } else if (variant === "dayRelativeArea") {
-        const area = String(p.area ?? "");
-        const { expected, observed, boost } = dayArea.details.get(area);
+        const area = String(p[areaField] ?? "");
+        const { expected, observed, boost } = dayArea.details.get(area) ??
+          { expected: null, observed: null, boost: 1 };
         d.slotScore = getCandidateSlotScore(p) / (d.recentAreaAppliedBoost ?? 1) * boost;
         d.recentAreaCounterfactualBoostWindow = boost;
         d.recentAreaAppliedBoost = boost;
@@ -2041,19 +2066,24 @@
         ...settings,
         diagnosticOnly: true,
         ...(isArea ? {
-          weight: scoringConfig.experimental.dayRelativeArea.weight,
+          weight: variant === "battleArea" ? settings.weight : scoringConfig.experimental.dayRelativeArea.weight,
           smoothingCount: scoringConfig.experimental.dayRelativeArea.smoothingCount,
-          dayKey: dayArea.dayKey, dayBoundary: "JST-04:00", historySource: "prior-normal-copies",
-          sampleCount: dayArea.sampleCount, populationSource: "scoredCandidates",
-          populationCount: pool.length, replaces: "recent-area-only",
+          dayKey: dayArea.dayKey, dayBoundary: "JST-04:00", historySource,
+          sampleCount: dayArea.sampleCount,
+          populationSource: areaField === "area" ? "scoredCandidates" : "scoredCandidatesWithBattleArea",
+          populationCount: dayArea.populationCount, replaces: "recent-area-only",
           basicAreaPreserved: policy?.area !== "day-only",
-          basicAreaPopulationSource: "filtered-classified-candidates",
+          basicAreaPopulationSource: areaField === "area" ? "filtered-classified-candidates" :
+            "filtered-classified-viewer-candidates",
           combinedAreaFormula: policy?.area === "day-only"
-            ? "dayRelativeAreaBoost" : "basicAreaBoost * dayRelativeAreaBoost",
+            ? "dayRelativeAreaBoost" : variant === "battleArea"
+              ? "basicAreaBoost * battleAreaBoost" : "basicAreaBoost * dayRelativeAreaBoost",
           globalScoreUnchanged: true,
           observedAreaCounts: Object.fromEntries(dayArea.observedCounts),
           candidateAreaCounts: Object.fromEntries(dayArea.areaCounts),
-          formula: "1 + weight * clamp((observed - expected) / (expected + smoothingCount), 0, 1)"
+          formula: variant === "battleArea"
+            ? "1 + weight * observed / (sampleCount + smoothingCount)"
+            : "1 + weight * clamp((observed - expected) / (expected + smoothingCount), 0, 1)"
         } : policy ? {
           phaseScope: policy.lambda === undefined ? "unchanged" : "yellow-only",
           ...(policy.noDecayThroughCycleCount !== undefined ? {
@@ -2068,7 +2098,7 @@
           ...(recentHistory ? {
             recentMatch: { weight: withoutDayConfig ? withoutDayConfig.weight : recentHistory.config.weight,
               windowSize: recentHistory.config.windowSize,
-              includePreviousDays: true, historySource: "prior-normal-copies" }
+              includePreviousDays: historySource !== "confirmed-records", historySource }
           } : {})
         } : { replaces: "yellow-effective-phase-weight", pinkUnchanged: true, scoringTrustApplied: false }),
         populationAndSlotPlan: "same-as-production",

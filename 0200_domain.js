@@ -205,20 +205,23 @@
     let sum = 0;
     let min = Infinity;
     let max = -Infinity;
+    let pointCount = 0;
     for (const player of list || []) {
+      if (player.__recordOnly) continue;
       const point = Number(player.point ?? 0);
       sum += point;
       min = Math.min(min, point);
       max = Math.max(max, point);
+      pointCount++;
     }
-    const avg = cnt ? Math.round(sum / cnt) : 0;
+    const avg = pointCount ? Math.round(sum / pointCount) : (cnt ? null : 0);
 
     return {
       cnt,
       percent,
       avg,
-      min: cnt ? min : 0,
-      max: cnt ? max : 0
+      min: pointCount ? min : (cnt ? null : 0),
+      max: pointCount ? max : (cnt ? null : 0)
     };
   }
 

@@ -33,6 +33,166 @@ const ViewerMatching = require('../0500_matching.js');
 const ViewerUI = require('../0600_ui.js');
 const ViewerApp = require('../0700_app.js');
 
+test('record integration derives Pink, area history and missing candidates from saved matches', () => {
+  const now = Date.parse('2026-12-07T03:00:00+09:00');
+  const first = Date.parse('2026-12-06T04:00:00+09:00');
+  const latest = Date.parse('2026-12-07T02:00:00+09:00');
+  const match = (name, shop, at, area, rankKey, pridePoint = '') =>
+    ({ name, shop, at, area, rankKey, pridePoint });
+  const players = [
+    { name: '公開相手', shopname: '所属店' },
+    { name: '曖昧', shopname: '同店' },
+    { name: '曖昧', shopname: '同店' }
+  ];
+  const result = ViewerApp.buildRecordIntegration({
+    day: '2026-12-06',
+    matches: [
+      match('公開相手', '所属店', first, '東京都', 'R4'),
+      match('非公開相手', '別店', first, '大阪府', 'P_C', '500'),
+      match('非公開相手', '別店', latest, '東京都', 'P_C', '510'),
+      match('曖昧', '同店', latest, '大阪府', 'R4')
+    ]
+  }, players, { 12: '東京都', 24: '大阪府' }, now);
+  const key = ViewerDomain.buildPlayerIdentityKey({ name: '非公開相手', shopname: '別店' });
+  const publicKey = ViewerDomain.buildPlayerIdentityKey({ name: '公開相手', shopname: '所属店' });
+  assert.equal(result.targets[publicKey].battleArea, '12');
+  assert.deepEqual(result.targets[key].history, [first, latest]);
+  assert.equal(result.targets[key].lastCopiedAt, latest);
+  assert.equal(result.targets[key].battleArea, '12');
+  assert.deepEqual(result.areaHistory.map(item => item.area), ['12', '24', '12']);
+  assert.equal(result.candidates.length, 1);
+  assert.equal(result.candidates[0].pridePoint, '510');
+  assert.equal(result.candidates[0].area, '12');
+  assert.equal(ViewerApp.parseDateJST(result.candidates[0].updateDate).getTime(), latest);
+  assert.equal(ViewerDomain.getPlayerRankKey(result.candidates[0]), 'P_C');
+  const previousTargets = ViewerApp.State.pinkTargets;
+  try {
+    result.targets[key].dailyKey = ViewerPersistence.buildDailyKey(new Date(), 540);
+    ViewerApp.State.pinkTargets = result.targets;
+    const timing = ViewerApp.getCandidateTimingLog(result.candidates[0], now);
+    assert.equal(timing.phaseAnchorType, 'pink-last-match');
+    assert.equal(timing.phaseAnchorAtMs, latest);
+    assert.equal(timing.pinkLastEncounterAgeSec, (now - latest) / 1000);
+  } finally {
+    ViewerApp.State.pinkTargets = previousTargets;
+  }
+  assert.throws(() => ViewerApp.buildRecordIntegration({ day: '2026-12-07', matches: [] },
+    players, {}, now), /当日実績/);
+});
+
+test('record-only opponents without rank remain Pink targets but not prediction candidates', () => {
+  const at = Date.parse('2026-12-07T04:00:00+09:00');
+  const result = ViewerApp.buildRecordIntegration({
+    day: '2026-12-07', matches: [
+      { name: 'ランク不明', shop: '所属店', at, area: '', rankKey: '', pridePoint: '' }
+    ]
+  }, [], {}, at);
+  const key = ViewerDomain.buildPlayerIdentityKey({ name: 'ランク不明', shopname: '所属店' });
+  assert.equal(result.targets[key].lastCopiedAt, at);
+  assert.deepEqual(result.candidates, []);
+});
+
+test('recorded battle areas feed diagnostic comparisons without changing affiliation population or live scores', () => {
+  const { State } = ViewerApp;
+  const previous = { ...State };
+  const previousQuery = document.querySelectorAll;
+  try {
+    document.querySelectorAll = selector => selector.includes('.ruby-filter:checked') ? [{ value: '7' }] : [];
+    State.scoringConfig = ViewerMatching.resolveScoringConfig(
+      JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scoring_config.json'), 'utf8')));
+    State.myRankKey = 'R7';
+    State.phaseAdjust = { yellow: 0, pink: 0 };
+    State.phaseDiag = { yellow: { sampleCount: 0, trust: 0 }, pink: { sampleCount: 0, trust: 0 } };
+    State.yellowSamples = [];
+    const day = ViewerPersistence.buildDailyKey(new Date(), 540);
+    const date = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
+    const now = Date.parse(`${date}T12:00:00+09:00`);
+    const at = now - 20 * 60 * 1000;
+    const players = [
+      { name: '公開相手', shopname: '所属店', area: '12',
+        onlineBattleRankId: ViewerDomain.RUBY_ID, starCnt: 7, updateDate: new Date(at).toISOString() },
+      { name: '未対戦', shopname: '別店', area: '12',
+        onlineBattleRankId: ViewerDomain.RUBY_ID, starCnt: 7, updateDate: new Date(at).toISOString() }
+    ];
+    State.all = players;
+    ViewerApp.applyAreaListJson({ areas: [
+      { area: 12, areaName: '東京都' }, { area: 24, areaName: '大阪府' }
+    ] });
+    ViewerApp.setRecordIntegration({
+      day: date, myRankKey: 'R7',
+      matches: [{ name: '公開相手', shop: '所属店', area: '大阪府', at, rankKey: 'R7', pridePoint: '' },
+        { name: '記録相手', shop: '記録店', area: '大阪府', at, rankKey: 'R7', pridePoint: '' }]
+    }, now);
+    State.filtered = [...players, ...State.recordCandidates];
+    ViewerApp.buildMatchingCandidates({ evaluationTimeMs: now, clickedAtMs: now });
+    const known = State.matchingScoredAll.find(p => p.name === '公開相手');
+    const missing = State.matchingScoredAll.find(p => p.name === '未対戦');
+    const recordOnly = State.matchingScoredAll.find(p => p.name === '記録相手');
+    assert.equal(known.area, '12');
+    assert.equal(known.__battleArea, '24');
+    assert.equal(missing.__battleArea, '');
+    assert.equal(known.__detail.areaTotalCount, 2);
+    assert.equal(recordOnly.__detail.areaBoost, 1);
+    const comparisons = ViewerApp.buildAnalysisDiagnostics().comparisons;
+    const baseline = comparisons.find(c => c.id === 'battle-area-weight-0.00');
+    const weighted = comparisons.find(c => c.id === 'battle-area-weight-0.20');
+    const row = (result, name) => result.candidates.find(p => p.name === name);
+    assert.ok(row(weighted, '公開相手').slotScore > row(baseline, '公開相手').slotScore);
+    assert.equal(row(weighted, '未対戦').slotScore, row(baseline, '未対戦').slotScore);
+    assert.equal(known.__detail.recentAreaAppliedBoost, 1);
+  } finally {
+    Object.assign(State, previous);
+    document.querySelectorAll = previousQuery;
+  }
+});
+
+test('record integration rejects identity-key collisions instead of guessing a player', () => {
+  const at = Date.parse('2026-12-07T01:00:00+09:00');
+  const match = (name, shop) => ({ name, shop, at, area: '東京都', rankKey: 'R4', pridePoint: '' });
+  const snapshot = { day: '2026-12-06', matches: [match('A@@B', 'C'), match('A', 'B@@C')] };
+  const result = ViewerApp.buildRecordIntegration(snapshot, [], { 12: '東京都' }, at);
+  assert.deepEqual(result.targets, {});
+  assert.deepEqual(result.areaHistory, []);
+  assert.deepEqual(result.candidates, []);
+  const one = ViewerApp.buildRecordIntegration({ ...snapshot, matches: [snapshot.matches[0]] },
+    [{ name: 'A', shopname: 'B@@C' }], { 12: '東京都' }, at);
+  assert.deepEqual(one.targets, {});
+});
+
+test('record integration replaces prior Pink and area state on every snapshot', () => {
+  const state = ViewerApp.State;
+  const previous = {
+    all: state.all, recordSnapshot: state.recordSnapshot, recordCandidates: state.recordCandidates,
+    pinkTargets: state.pinkTargets, copyAreaHistory: state.copyAreaHistory,
+    phaseAdjust: state.phaseAdjust, pinkCycleState: state.pinkCycleState,
+    phaseDiag: state.phaseDiag, scoringConfig: state.scoringConfig, myRankKey: state.myRankKey
+  };
+  try {
+    state.all = [];
+    state.phaseAdjust = { yellow: 2, pink: 12 };
+    state.phaseDiag = { ...state.phaseDiag };
+    state.scoringConfig = null;
+    ViewerApp.applyAreaListJson({ areas: [{ area: 12, areaName: '東京都' }] });
+    const at = Date.parse('2026-12-07T01:00:00+09:00');
+    const snapshot = { day: '2026-12-06', myRankKey: 'R4', matches: [
+      { name: '相手', shop: '所属店', at, area: '東京都', rankKey: 'R4', pridePoint: '' }
+    ] };
+    ViewerApp.setRecordIntegration(snapshot, at);
+    assert.equal(state.myRankKey, 'R4');
+    assert.equal(state.recordCandidates.length, 1);
+    assert.equal(Object.keys(state.pinkTargets).length, 1);
+    assert.equal(state.copyAreaHistory.length, 1);
+    assert.equal(state.phaseAdjust.pink, 0);
+    assert.equal(state.phaseAdjust.yellow, 2);
+    ViewerApp.setRecordIntegration({ ...snapshot, matches: [] }, at);
+    assert.deepEqual(state.pinkTargets, {});
+    assert.deepEqual(state.copyAreaHistory, []);
+    assert.deepEqual(state.recordCandidates, []);
+  } finally {
+    Object.assign(state, previous);
+  }
+});
+
 test('App constants and configuration are exported', () => {
   assert.equal(typeof ViewerApp.BASE_URL, 'string');
   assert.equal(ViewerApp.STATE.SUMMARY, 'summary');
@@ -123,6 +283,7 @@ function createLoadedDataApp({ realData = false, areaPhaseCalls = null, renders 
   const storage = {};
   const context = vm.createContext({
     console, Date, setTimeout, clearTimeout, performance, TextEncoder, AbortController,
+    crypto: require('node:crypto'),
     localStorage: {
       getItem: key => storage[key] ?? null,
       setItem: (key, value) => { storage[key] = String(value); },
@@ -165,7 +326,9 @@ function createLoadedDataApp({ realData = false, areaPhaseCalls = null, renders 
     renderAreaDetailTable(area) { renders?.push(['area', area]); },
     switchDisplayView() {}, startProgress() {}, stopProgress() {}
   };
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '0700_app.js'), 'utf8'), context);
+  const source = fs.readFileSync(path.join(__dirname, '..', '0700_app.js'), 'utf8')
+    .replace('    buildRecordIntegration,', '    setupRecordBridge,\n    buildRecordIntegration,');
+  vm.runInContext(source, context);
   const app = context.ViewerApp;
   app.applyScoringConfigJson(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scoring_config.json'), 'utf8')));
   const { State } = app;
@@ -302,7 +465,7 @@ test('MONITOR stops explicitly on automatic generation errors', () => {
   assert(errors.some(message => message.includes('monitor render failed')));
 });
 
-test('Live three-group selection logs and copies group ranks and bypasses population transfers', async () => {
+test('Live three-group selection logs group ranks and bypasses population transfers', async () => {
   const { app, records } = createLoadedDataApp();
   app.State.myRankKey = 'R6';
   app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
@@ -324,11 +487,7 @@ test('Live three-group selection logs and copies group ranks and bypasses popula
   assert.match(app.buildPlayerRankSummaryText(selected), /枠内/);
   app.copyToClipboard(selected.name, selected.name, selected.shopname);
   await new Promise(resolve => setImmediate(resolve));
-  const copy = records.find(r => r.e === 'copy');
-  assert.equal(copy.slotBucket, selected.__detail.slotBucket);
-  assert.equal(copy.slotRankAtPrediction, selected.__slotRank);
-  assert.equal(copy.predictionSnapshotAvailable, true);
-  assert.equal(copy.scoreSource, 'prediction');
+  assert.equal(records.some(r => r.e === 'copy'), false);
 });
 
 test('Update detection retains loaded candidates, ranks and prediction links', async () => {
@@ -422,29 +581,72 @@ test('Prefetch rejects malformed integrated data rather than caching it', async 
   assert(warnings.some(message => /integrated_data\.json.*records/.test(message)));
 });
 
-test('Copy after update detection keeps saved prediction ranks and runs normal copy processing', async () => {
+test('disconnected embedded Viewer logs failed sends and allows explicit copying', async () => {
+  const { app, context, warnings, clipboard, records } = createLoadedDataApp();
+  context.window = { parent: {} };
+  const text = '★★★★★★★\tLOADED_0\t東京都\tSHOP_0';
+  app.copyToClipboard(text, 'LOADED_0', 'SHOP_0', 'four');
+  assert.deepEqual(clipboard, []);
+  assert.match(warnings.at(-1), /最新版/);
+  assert.match(warnings.at(-1), /右クリック・長押し.*コピー/);
+  const sends = records.filter(record => record.e === 'record-send');
+  assert.deepEqual(sends.map(record => record.outcome), ['pending', 'disconnected']);
+  assert.equal(sends[0].requestId, sends[1].requestId);
+  assert.equal(sends[0].name, 'LOADED_0');
+  assert.equal(sends[0].shop, 'SHOP_0');
+  app.copyToClipboard(text, 'LOADED_0', 'SHOP_0', 'copy');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(clipboard, [text]);
+});
+
+test('record send logs one correlated result and ignores untrusted or duplicate replies', () => {
+  const { app, context, records } = createLoadedDataApp();
+  const listeners = {};
+  const sent = [];
+  const timers = new Map();
+  let nextTimer = 0;
+  const parent = { postMessage: (message, origin) => sent.push({ message, origin }) };
+  context.window = { parent, addEventListener: (type, callback) => { listeners[type] = callback; } };
+  context.setTimeout = callback => { timers.set(++nextTimer, callback); return nextTimer; };
+  context.clearTimeout = id => timers.delete(id);
+  app.setupRecordBridge();
+  const day = ViewerPersistence.buildDailyKey(new Date(), 540);
+  const payload = { day: `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`,
+    myRankKey: 'R6', matches: [] };
+  const receive = (data, origin = 'https://pand-gthb.github.io', source = parent) =>
+    listeners.message({ origin, source, data: { channel: 'dac-record-viewer-v1', ...data } });
+  receive({ type: 'snapshot', id: 'snapshot', payload });
+  app.copyToClipboard('R6\t名前\tエリア\t店', '名前', '店', 'four');
+  const request = sent.find(item => item.message.type === 'apply').message;
+  receive({ type: 'result', id: request.id, ok: true }, 'https://example.invalid');
+  receive({ type: 'result', id: request.id, ok: true }, 'https://pand-gthb.github.io', {});
+  assert.equal(records.filter(record => record.e === 'record-send').length, 1);
+  receive({ type: 'result', id: request.id, ok: true });
+  receive({ type: 'result', id: request.id, ok: false });
+  app.copyToClipboard('別名', '別名', '別店', 'name');
+  const timeout = [...timers.values()][0];
+  timeout();
+  const sends = records.filter(record => record.e === 'record-send');
+  assert.deepEqual(sends.map(record => record.outcome), ['pending', 'success', 'pending', 'timeout']);
+  assert.equal(sends[0].requestId, sends[1].requestId);
+  assert.equal(sends[2].requestId, sends[3].requestId);
+  assert.notEqual(sends[0].requestId, sends[2].requestId);
+  assert.equal(sends[0].name, '名前');
+  assert.equal(sends[0].shop, '店');
+  assert.equal(sends[0].text, undefined);
+});
+
+test('Copy does not record copy history, a match, or a Pink target', async () => {
   const { app, records, clipboard, errors } = createLoadedDataApp();
   const { State } = app;
   app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
-  const predictionId = State.latestCandidateEventIdForCopy;
   const player = State.matchingList[0];
-  const predictedRank = player.displayRank;
-  const scoreRank = player.__scoreRank;
   app.copyToClipboard(player.name, player.name, player.shopname);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(clipboard, [player.name]);
-  const copy = records.find(r => r.e === 'copy');
-  assert(copy);
-  assert.equal(copy.candidateEventId, predictionId);
-  assert.equal(copy.predictionSnapshotAvailable, true);
-  assert.equal(copy.scoreSource, 'prediction');
-  assert.equal(copy.predictedRank, predictedRank);
-  assert.equal(copy.scoreRank, scoreRank);
-  assert.equal(copy.wasInTop10, true);
-  assert.equal(copy.integratedDataGeneratedAtAtCopy, State.generatedAt);
-  assert.equal(copy.latestUpdateAtAtCopy, State.latestUpdateAt);
-  assert.equal(State.recentClicks[0].name, player.name);
-  assert(app.getPinkTarget(player));
+  assert.equal(records.some(r => r.e === 'copy'), false);
+  assert.equal(State.recentClicks.length, 0);
+  assert.equal(app.getPinkTarget(player), null);
   assert(State.matchingScoredAll.length > 0);
   assert.equal(errors.length, 0);
 });
@@ -460,7 +662,9 @@ test('Copy preserves the current AREA or rank detail view after success', async 
     app.copyToClipboard(player.name, player.name, player.shopname);
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(clipboard, [player.name]);
-    assert.deepEqual(renders, detailType === 'area' ? [['area', 1]] : [['rank']]);
+    assert.deepEqual(renders, []);
+    assert.equal(app.State.currentView, app.STATE.DETAIL);
+    assert.equal(app.State.currentDetailType, detailType);
   }
 });
 
@@ -797,6 +1001,32 @@ test('Pink startup ignores the three historical residuals that previously produc
   }
 });
 
+test('new copy logs do not seed Yellow learning as confirmed matches', async () => {
+  const { State } = ViewerApp;
+  const previous = { scoringConfig: State.scoringConfig, phaseAdjust: State.phaseAdjust,
+    yellowSamples: State.yellowSamples };
+  const previousDB = ViewerPersistence.getLogDB();
+  const records = Array.from({ length: 3 }, () => ({
+    matchConfirmed: false, scoreBreakdown: { signedPhaseError: 30 }, cycleCountAtCopy: 1
+  }));
+  const db = { transaction: () => ({ objectStore: () => ({ getAll: () => {
+    const request = { result: records };
+    queueMicrotask(() => request.onsuccess());
+    return request;
+  } }) }) };
+  try {
+    ViewerPersistence.setLogDB(db);
+    State.scoringConfig = null;
+    State.phaseAdjust = { yellow: 4, pink: 0 };
+    State.yellowSamples = [];
+    await ViewerApp.seedPhaseAdjustFromCopyHistory();
+    assert.equal(State.phaseAdjust.yellow, 4);
+  } finally {
+    ViewerPersistence.setLogDB(previousDB);
+    Object.assign(State, previous);
+  }
+});
+
 test('analysis diagnostics do not count unavailable Phase as a zero-error match', () => {
   const { State } = ViewerApp;
   const previous = {
@@ -853,7 +1083,7 @@ test('candidate timing logs preserve anchor types, missing values and exact cool
     const target = { ...player, lastCopiedAt: evaluationTimeMs - 60000 };
     State.pinkTargets[ViewerDomain.buildPlayerIdentityKey(player)] = target;
     const pink = ViewerApp.getCandidateTimingLog(player, evaluationTimeMs);
-    assert.equal(pink.phaseAnchorType, 'pink-last-copy');
+    assert.equal(pink.phaseAnchorType, 'pink-last-match');
     assert.equal(pink.phaseAnchorAtMs, target.lastCopiedAt);
     assert.equal(pink.pinkLastEncounterAgeSec, 60);
     assert.equal(pink.lastUpdateAgeSec, 600);
@@ -897,7 +1127,7 @@ test('Pink scoring uses Phase only even with legacy activity state and a Phase m
     State.rankActivity = { R7: { count: 100, lastSeen: now } };
     const detail = ViewerApp.calcMatchingScoreDetail(player, { R7: 1 }, null, now);
     assert.equal(detail.isPinkManaged, true);
-    assert.equal(detail.phaseAnchorType, 'pink-last-copy');
+    assert.equal(detail.phaseAnchorType, 'pink-last-match');
     assert.equal(detail.phaseAnchorAtMs, target.lastCopiedAt);
     assert.equal(detail.cycleSec, 345);
     assert.equal(detail.phaseWeight, 0.55);
@@ -1193,6 +1423,7 @@ test('saved shadow diagnostics and timing logs do not change production candidat
       'yellow-phase-error-060', 'yellow-phase-no-decay',
       'area-basic-recent', 'area-recent-only', 'area-none', 'area-day-relative-only', 'area-without-day-relative',
       'previous-phase-area-policy',
+      'battle-area-weight-0.00', 'battle-area-weight-0.05', 'battle-area-weight-0.10', 'battle-area-weight-0.20',
       'resurfacing-rank-score', 'resurfacing-phase'
     ]);
     for (const c of diagnostics.comparisons) {
@@ -1219,8 +1450,8 @@ test('saved shadow diagnostics and timing logs do not change production candidat
     assert.equal(record.scoringConfigSnapshot.effective.candidateSelection.areaBoost.recentMatch.weight, 0);
     assert.equal(Object.hasOwn(record, 'softmaxBacktest'), false);
     assert.equal(record.analysisDiagnostics.storageCoverage.complete, true);
-    assert.equal(record.logSchemaVersion, 'slot_area_v23_day_relative_area');
-    assert.equal(record.scoringConfigSnapshot.effective.candidateSelection.areaBoost.dayRelativeEnabled, true);
+    assert.equal(record.logSchemaVersion, 'slot_area_v26_record_send');
+    assert.equal(record.scoringConfigSnapshot.effective.candidateSelection.areaBoost.dayRelativeEnabled, false);
     assert.equal(record.analysisDiagnostics.resurfacing.diagnosticOnly, true);
     assert.deepEqual(record.analysisDiagnostics.resurfacing, diagnostics.resurfacing);
     assert.deepEqual(record.analysisDiagnostics.comparisons, diagnostics.comparisons);
@@ -1499,7 +1730,7 @@ test('exportTodayViewerLogsAsJSON uses active LogDB and exports candidateEvents'
                   ? mockCandidates
                   : storeName === ViewerPersistence.LOG_STORE.copyEvents ? [] : mockEvents;
                 if (req.onsuccess) req.onsuccess();
-                if (storeName === ViewerPersistence.LOG_STORE.copyEvents) tx.oncomplete();
+                if (storeName === ViewerPersistence.LOG_STORE.events) tx.oncomplete();
               }, 0);
               return req;
             }
@@ -1540,23 +1771,23 @@ test('exportTodayViewerLogsAsJSON uses active LogDB and exports candidateEvents'
   ViewerApp.State.scoringConfig = previousConfig;
 });
 
-test('regular export merges both copy stores and stops on read failure; temporary recovery is removed', async () => {
+test('regular export includes record sends, not copy history, and stops on read failure', async () => {
   const vm = require('node:vm');
   const source = fs.readFileSync(path.join(__dirname, '..', '0700_app.js'), 'utf8');
   const start = new Date(2026, 9, 25, 4).getTime();
   const end = new Date(2026, 9, 26, 4).getTime();
-  for (const failure of [null, 'uninitialized', 'abort', 'read', 'json', 'storage']) {
+  for (const failure of [null, 'uninitialized', 'abort', 'read']) {
     const messages = [];
     const downloads = [];
     const transactions = [];
     const records = [
-      { t: start - 1 },
-      { t: start, matchEventId: 'normal-1', candidateEventId: 123, n: 'normal' },
-      { t: end - 1, matchEventId: 'manual-1', recordKind: 'unmatched-search-memo', searchMemo: 'memo' },
-      { t: end }
+      { t: start - 1, e: 'record-send' },
+      { t: start, e: 'record-send', requestId: '1', name: 'normal', outcome: 'pending' },
+      { t: end - 1, e: 'record-send', requestId: '1', name: 'normal', outcome: 'success' },
+      { t: end, e: 'record-send' }
     ];
     const local = {
-      initialdac_copy_events_20261025: failure === 'json' ? '{' : JSON.stringify([records[1]]),
+      initialdac_copy_events_20261025: 'old-copy-history',
       matchingRealtimeActivity_v1: '{"legacy":true}',
       unrelated: 'do-not-export-this-value'
     };
@@ -1576,9 +1807,9 @@ test('regular export merges both copy stores and stops on read failure; temporar
                     tx.error = new Error('transaction aborted');
                     tx.onabort();
                   } else {
-                    req.result = name === ViewerPersistence.LOG_STORE.copyEvents ? records : [];
+                    req.result = name === ViewerPersistence.LOG_STORE.events ? records : [];
                     req.onsuccess();
-                    if (name === ViewerPersistence.LOG_STORE.copyEvents) tx.oncomplete();
+                    if (name === ViewerPersistence.LOG_STORE.events) tx.oncomplete();
                   }
                 }, 0);
                 return req;
@@ -1628,8 +1859,10 @@ test('regular export merges both copy stores and stops on read failure; temporar
     } else {
       const payload = JSON.parse(downloads[0]);
       assert.equal(payload.dateKey, '20261025');
-      assert.deepEqual(payload.copyEvents, records.slice(1, 3));
-      assert.equal(payload.copyEvents[0].candidateEventId, 123);
+      assert.deepEqual(payload.recordSendEvents, records.slice(1, 3));
+      assert.equal(payload.recordSendEvents[0].requestId, '1');
+      assert.equal(payload.copyEvents, undefined);
+      assert(!downloads[0].includes('old-copy-history'));
       assert(!downloads[0].includes('do-not-export-this-value'));
       assert(messages.some(message => message.includes('出力完了')));
     }
@@ -1640,12 +1873,11 @@ test('regular export merges both copy stores and stops on read failure; temporar
   assert(!main.includes('exportCopyRecovery20261025'));
 });
 
-test('manual copies still reach IndexedDB after local quota failure and show explicit status', () => {
+test('standalone unmatched text can be copied without creating copy history', () => {
   const vm = require('node:vm');
   const errors = [];
   const info = [];
   const stored = [];
-  const usage = {};
   let writes = 0;
   const context = vm.createContext({
     console: { error() {} }, Date, crypto: require('node:crypto'),
@@ -1654,15 +1886,9 @@ test('manual copies still reach IndexedDB after local quota failure and show exp
       ...ViewerPersistence,
       saveCopyRecordToStorage() {
         writes++;
-        const error = new Error('quota exhausted');
-        error.name = 'QuotaExceededError';
-        throw error;
       },
-      getLocalStorageUsage: () => 1048576,
       logEvent(type, record, options) {
-        assert.equal(type, 'copy');
-        stored.push(record);
-        options.onSaved();
+        stored.push({ type, record, options });
       }
     },
     ViewerUI: {
@@ -1671,8 +1897,7 @@ test('manual copies still reach IndexedDB after local quota failure and show exp
     },
     localStorage: {},
     document: {
-      getElementById: id => id === 'searchInput' ? { value: 'outside memo' } :
-        id === 'copyStorageUsage' ? usage : null,
+      getElementById: id => id === 'searchInput' ? { value: 'outside memo' } : null,
       createElement: () => ({ style: {}, setAttribute() {}, select() {}, setSelectionRange() {}, remove() {} }),
       body: { appendChild() {} },
       execCommand: () => true
@@ -1681,16 +1906,10 @@ test('manual copies still reach IndexedDB after local quota failure and show exp
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '0700_app.js'), 'utf8'), context);
   context.ViewerApp.State.latestCandidateEventIdForCopy = 123;
   context.ViewerApp.recordUnmatchedSearchMemo();
-  assert.equal(writes, 1);
-  assert.equal(stored.length, 1);
-  assert.equal(stored[0].candidateEventId, 123);
-  assert.equal(stored[0].searchMemo, 'outside memo');
-  assert.equal(stored[0].logSchemaVersion, 'slot_area_v23_day_relative_area');
-  assert.equal(stored[0].scriptVersion, context.ViewerApp.ANALYSIS_SCRIPT_VERSION);
-  assert.equal(errors.length, 1);
-  assert.match(errors[0], /quota exhausted/);
-  assert.match(usage.textContent, /1\.00 MiB/);
-  assert(info.some(message => message.includes('メモを保存')));
+  assert.equal(writes, 0);
+  assert.deepEqual(stored, []);
+  assert.deepEqual(errors, []);
+  assert(info.some(message => message.includes('クリップボードにコピー')));
 });
 
 test('buildMatchingCandidates correctly integrates normal, crossBucket and wildcard slots', () => {
@@ -1996,7 +2215,7 @@ test('candidate logs preserve numeric Phase, AREA, matchup and selection feature
 });
 test('Startup record carries versions and checksums without per-event bloat', async () => {
   const record = await ViewerApp.buildStartupRecord();
-  assert.equal(record.logSchemaVersion, 'slot_area_v23_day_relative_area');
+  assert.equal(record.logSchemaVersion, 'slot_area_v26_record_send');
   assert.ok(record.scriptVersion);
   assert.ok(record.matchingScriptVersion);
   assert.ok('configChecksum' in record);

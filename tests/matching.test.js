@@ -302,6 +302,80 @@ test("Area density context and area boost computation", () => {
   assert.ok(boost.areaDensity >= 0 && boost.areaDensity <= 1);
 });
 
+test("record-only candidates do not receive a fabricated affiliation-area boost", () => {
+  const M = createMatchingContext().ViewerMatching;
+  const context = M.buildAreaDensityContext([{ __rankKey: "R7", area: "" }]);
+  const detail = M.getAreaBoostDetail({ __rankKey: "R7", area: "", __recordOnly: true }, context);
+  assert.equal(detail.areaBoost, 1);
+});
+
+test("battle-area shadow weights actual known areas without treating affiliation as location", () => {
+  const M = createMatchingContext().ViewerMatching;
+  const config = M.resolveScoringConfig({ meta: { schemaVersion: 1, version: "test" } });
+  const at = Date.parse("2026-11-16T10:00:00+09:00");
+  const pool = [
+    { name: "known", area: "Osaka", __battleArea: "Tokyo" },
+    { name: "unknown", area: "Tokyo", __battleArea: "" },
+    { name: "other", area: "Tokyo", __battleArea: "Osaka" }
+  ].map(p => ({
+    ...p, shopname: "S", __rankKey: "R7", __score: 1, __slotScore: 1,
+    __detail: { slotBucket: "R7", slotScore: 1, effectivePhaseScore: 1,
+      areaBoost: 1, recentAreaAppliedBoost: 1, tierProbability: 1, tierCandidateCount: 3 }
+  }));
+  const history = [
+    { t: at - 3, area: "Tokyo" }, { t: at - 2, area: "Tokyo" },
+    { t: at - 1, area: "Tokyo" }, { t: at - 1, area: "Osaka" },
+    { t: at + 1, area: "Osaka" }
+  ];
+  const before = JSON.stringify({ pool, history });
+  const compare = weight => M.buildShadowCandidateComparison(pool, {
+    variant: "battleArea", battleAreaWeight: weight, scoringConfig: config,
+    slotPlan: [{ bucket: "R7", slots: 8 }], copyAreaHistory: history,
+    historySource: "confirmed-records", areaField: "__battleArea", evaluationTimeMs: at
+  });
+  const result = compare(0.20);
+  const byName = name => result.selected.find(p => p.name === name);
+  assert.ok(Math.abs(byName("known").__slotScore - 1.10) < 1e-12);
+  assert.ok(Math.abs(byName("other").__slotScore - (1 + 0.2 / 6)) < 1e-12);
+  assert.equal(byName("unknown").__slotScore, 1);
+  assert.equal(result.parameters.sampleCount, 4);
+  assert.equal(byName("known").__score, 1);
+  assert.ok(compare(0).selected.every(p => p.__slotScore === 1));
+  assert.equal(JSON.stringify({ pool, history }), before);
+  const noHistory = M.buildShadowCandidateComparison(pool, {
+    variant: "battleArea", battleAreaWeight: 0.2, scoringConfig: config,
+    slotPlan: [{ bucket: "R7", slots: 8 }], copyAreaHistory: [],
+    areaField: "__battleArea", evaluationTimeMs: at
+  });
+  assert.ok(noHistory.selected.every(p => p.__slotScore === 1));
+  assert.throws(() => M.buildShadowCandidateComparison(pool, {
+    variant: "battleArea", battleAreaWeight: 0.2, scoringConfig: config,
+    slotPlan: [], copyAreaHistory: history, evaluationTimeMs: at
+  }), /対戦エリア比較/);
+});
+
+test("battle-area shadow can change selection without changing production candidates", () => {
+  const M = createMatchingContext().ViewerMatching;
+  const config = M.resolveScoringConfig({ meta: { schemaVersion: 1, version: "test" } });
+  const at = Date.parse("2026-11-16T10:00:00+09:00");
+  const pool = Array.from({ length: 12 }, (_, i) => ({
+    name: `P${i}`, shopname: "S", area: "affiliation", __battleArea: i === 11 ? "Tokyo" : "",
+    __rankKey: "R7", __score: i === 11 ? 0.01 : 1, __slotScore: i === 11 ? 0.95 : 1,
+    __detail: { slotBucket: "R7", slotScore: i === 11 ? 0.95 : 1,
+      effectivePhaseScore: i === 11 ? 0.95 : 1, areaBoost: 1, recentAreaAppliedBoost: 1,
+      tierProbability: i === 11 ? 0.01 : 1, tierCandidateCount: 12 }
+  }));
+  const original = JSON.stringify(pool);
+  const options = { variant: "battleArea", scoringConfig: config, slotPlan: [{ bucket: "R7", slots: 8 }],
+    copyAreaHistory: [{ t: at - 1, area: "Tokyo" }, { t: at - 2, area: "Tokyo" }],
+    areaField: "__battleArea", evaluationTimeMs: at };
+  const baseline = M.buildShadowCandidateComparison(pool, { ...options, battleAreaWeight: 0 });
+  const weighted = M.buildShadowCandidateComparison(pool, { ...options, battleAreaWeight: 0.2 });
+  assert.equal(baseline.selected.some(p => p.name === "P11"), false);
+  assert.equal(weighted.selected.some(p => p.name === "P11"), true);
+  assert.equal(JSON.stringify(pool), original);
+});
+
 test("PRIDE slot candidates selection with diversity gap threshold", () => {
   const context = createMatchingContext();
   const { selectPrideSlotCandidates } = context.ViewerMatching;

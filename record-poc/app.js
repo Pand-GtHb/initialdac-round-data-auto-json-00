@@ -8,6 +8,7 @@
   const $ = id => document.getElementById(id);
   $("appVersion").textContent = `V${maintenance.version}`;
   let state, db, revision = 0, pending = 0, failure = null, busy = false, opponentEdited = false;
+  let draftUndo = null;
   let resetComplete = false;
   let historyPage = 0;
   const historyDateFilter = document.createElement("select");
@@ -20,6 +21,9 @@
     settings: [["master", "１．マスター登録"], ["backup", "２．バックアップ"], ["maintenance", "３．保守・データ管理"]]
   };
   const viewerUrl = "https://pand-gthb.github.io/initialdac-round-data-auto-json-00/";
+  const viewerOrigin = new URL(viewerUrl).origin;
+  const viewerChannel = "dac-record-viewer-v1";
+  let viewerReady = false, viewerDayTimer = null, viewerSyncTimer = null, viewerLoadTimer = null, viewerSyncId = 0;
   const selectedSections = Object.fromEntries(Object.entries(sectionTabs).map(([id, sections]) => [id, sections[0][0]]));
   let activeTab = "entry";
   let slotCatalog, slotCard;
@@ -64,6 +68,18 @@
       : pending ? "端末内に保存中…（完了前に閉じないでください）" : "";
     $("status").hidden = !failure && !pending;
   }
+  function reportPersistenceFailure(error) {
+    failure = error;
+    if (viewerReady) {
+      viewerReady = false;
+      clearTimeout(viewerDayTimer);
+      clearTimeout(viewerSyncTimer);
+      $("viewerStatus").textContent = "記録の保存に失敗したため、Viewerとの同期を停止しました。";
+      try { postViewer({ type: "clear" }); }
+      catch (clearError) { report(new Error(`Viewerへの同期停止通知に失敗しました。（${clearError.message}）`)); }
+    }
+    report(error);
+  }
   function persist(snapshot = structuredClone(state)) {
     if (resetComplete) return Promise.reject(new Error("初期化済みです。アプリを開き直してください。"));
     snapshot = M.withoutCardNumbers(snapshot);
@@ -72,14 +88,16 @@
     const operation = queue.then(async () => {
       if (failure) throw failure;
       revision = await S.write(db, snapshot, revision);
+      sendViewerSnapshot(snapshot);
     });
-    queue = operation.catch(error => { failure = error; report(error); }).finally(() => {
+    queue = operation.catch(reportPersistenceFailure).finally(() => {
       pending--;
       persistenceStatus();
     });
     return operation;
   }
   function autosave() {
+    markDraftEdits();
     $("saveEntry").textContent = "この対戦を保存";
     updateSaveWarning();
     void persist().catch(() => { /* persist reports the failure and keeps the in-memory draft. */ });
@@ -99,7 +117,7 @@
         if (failure) throw failure;
         await S.writeDetails(db, snapshot, revision);
       });
-      queue = operation.catch(error => { failure = error; report(error); }).finally(() => {
+      queue = operation.catch(reportPersistenceFailure).finally(() => {
         pending--;
         persistenceStatus();
       });
@@ -109,6 +127,27 @@
     const active = M.hasMatchDraft(state.draft, state.paste, state.playerSearch);
     $("saveEntry").classList.toggle("unsaved", active);
     $("saveReminder").hidden = !active;
+  }
+  function rememberDraftApplication(before) {
+    if (!M.fields.some(([key]) => before.draft.values[key] !== state.draft.values[key])) {
+      clearDraftUndo();
+      return;
+    }
+    draftUndo = { before: before.draft, after: structuredClone(state.draft),
+      beforeSearch: before.playerSearch || "", afterSearch: state.playerSearch || "",
+      lastValues: structuredClone(state.draft.values), editedFields: new Set() };
+    $("undoEntry").disabled = false;
+  }
+  function markDraftEdits() {
+    if (!draftUndo || draftUndo.after.id !== state.draft.id) return;
+    for (const [key] of M.fields) {
+      if (draftUndo.lastValues[key] !== state.draft.values[key]) draftUndo.editedFields.add(key);
+    }
+    draftUndo.lastValues = structuredClone(state.draft.values);
+  }
+  function clearDraftUndo() {
+    draftUndo = null;
+    $("undoEntry").disabled = true;
   }
   function confirmDraftReplacement(before, after) {
     const changed = M.fields.some(([key]) => !sessionFields.includes(key) &&
@@ -128,13 +167,61 @@
     await queue;
     if (failure) throw failure;
   }
+  function postViewer(message) {
+    $("viewerFrame").contentWindow.postMessage({ channel: viewerChannel, ...message }, viewerOrigin);
+  }
+  function scheduleViewerDay() {
+    clearTimeout(viewerDayTimer);
+    if (!viewerReady) return;
+    const now = Date.now();
+    const offset = 5 * 60 * 60 * 1000;
+    const next = (Math.floor((now + offset) / 86400000) + 1) * 86400000 - offset;
+    viewerDayTimer = setTimeout(() => {
+      void flush().then(() => sendViewerSnapshot(state), error => {
+        reportPersistenceFailure(error);
+      });
+    }, Math.max(1, next - now));
+  }
+  function sendViewerSnapshot(snapshot) {
+    if (!viewerReady || !snapshot || resetComplete) return;
+    try {
+      const payload = M.viewerSnapshot(snapshot.records, snapshot.draft.values, snapshot.settings.shopAliases);
+      const id = String(++viewerSyncId);
+      clearTimeout(viewerSyncTimer);
+      postViewer({ type: "snapshot", id, payload });
+      viewerSyncTimer = setTimeout(() => {
+        $("viewerStatus").textContent = "Viewerから同期の応答がありません。再読み込みしてください。";
+        viewerReady = false;
+        try { postViewer({ type: "clear" }); }
+        catch (error) { report(new Error(`Viewerへの同期停止通知に失敗しました。（${error.message}）`)); }
+      }, 10000);
+      scheduleViewerDay();
+    } catch (error) {
+      $("viewerStatus").textContent = "Viewerへの同期に失敗しました。再読み込みしてください。";
+      viewerReady = false;
+      try { postViewer({ type: "clear" }); }
+      catch (clearError) { report(new Error(`Viewerへの同期停止通知に失敗しました。（${clearError.message}）`)); }
+      report(error);
+    }
+  }
+  function loadViewer() {
+    viewerReady = false;
+    clearTimeout(viewerDayTimer);
+    clearTimeout(viewerSyncTimer);
+    clearTimeout(viewerLoadTimer);
+    $("viewerStatus").textContent = "Viewerを読み込み中です。";
+    $("viewerFrame").src = viewerUrl;
+    viewerLoadTimer = setTimeout(() => {
+      if (!viewerReady) $("viewerStatus").textContent = "Viewerと接続できません。通信状態を確認して再読み込みしてください。";
+    }, 15000);
+  }
   function showTab(id) {
     activeTab = id;
     for (const tab of [...Object.keys(sectionTabs), "viewer"]) $(tab).hidden = tab !== id;
     for (const button of document.querySelectorAll("[data-tab]")) button.setAttribute("aria-pressed", String(button.dataset.tab === id));
     $("subtabs").hidden = id === "viewer";
     if (id === "viewer") {
-      if (!$("viewerFrame").hasAttribute("src")) $("viewerFrame").src = viewerUrl;
+      if (!$("viewerFrame").hasAttribute("src")) loadViewer();
     } else {
       showSection(id, selectedSections[id]);
     }
@@ -541,6 +628,7 @@
         ? `${candidate.opponent} / ${candidate.homeArea || "所属エリア不明"} / ${candidate.homeShop || "所属店不明"}`
         : candidate.team === noTeam ? noTeam : `${candidate.team} / ${candidate.teamShop || "所属店舗未入力"}`;
       button.onclick = () => {
+        const before = structuredClone(state);
         if (isPlayer) {
           const values = M.applyPlayerCandidate(state.draft.values, candidate);
           if (!confirmDraftReplacement(state.draft.values, values)) return;
@@ -550,6 +638,7 @@
           state.draft.values.team = candidate.team;
           state.draft.values.teamShop = candidate.team === noTeam ? "" : candidate.teamShop;
         }
+        rememberDraftApplication(before);
         autosave();
         renderDraft();
         $(`field-${key}`).focus();
@@ -934,6 +1023,8 @@
     }
   }
   function renderDraft() {
+    if (draftUndo && draftUndo.after.id !== state.draft.id) clearDraftUndo();
+    markDraftEdits();
     opponentEdited = false;
     opponentManufacturer = "";
     renderAreas();
@@ -1705,7 +1796,66 @@
     resultObservers.push(observer);
   }
   for (const button of document.querySelectorAll("[data-tab]")) button.onclick = () => showTab(button.dataset.tab);
-  $("reloadViewer").onclick = () => { $("viewerFrame").src = viewerUrl; };
+  $("reloadViewer").onclick = loadViewer;
+  window.addEventListener("message", event => {
+    if (event.origin !== viewerOrigin || event.source !== $("viewerFrame").contentWindow ||
+        !event.data || event.data.channel !== viewerChannel) return;
+    if (event.data.type === "ready") {
+      viewerReady = true;
+      clearTimeout(viewerLoadTimer);
+      $("viewerStatus").textContent = "Viewerと実績を同期しています。";
+      if (state) void flush().then(() => sendViewerSnapshot(state), error => {
+        reportPersistenceFailure(error);
+      });
+      return;
+    }
+    if (event.data.type === "snapshot-ok" && event.data.id === String(viewerSyncId)) {
+      clearTimeout(viewerSyncTimer);
+      $("viewerStatus").textContent = "";
+      return;
+    }
+    if (event.data.type === "snapshot-error" && event.data.id === String(viewerSyncId)) {
+      clearTimeout(viewerSyncTimer);
+      viewerReady = false;
+      clearTimeout(viewerDayTimer);
+      $("viewerStatus").textContent = "Viewerで実績を反映できません。Viewerを再読み込みしてください。";
+      report(new Error("Viewerが実績の同期を拒否しました。"));
+      return;
+    }
+    if (event.data.type !== "apply" || typeof event.data.id !== "string" ||
+        typeof event.data.text !== "string" || !event.data.text.trim()) return;
+    const id = event.data.id;
+    if (busy || resetComplete || !state) {
+      postViewer({ type: "result", id, ok: false, message: "記録アプリが処理中です。もう一度送信してください。" });
+      return;
+    }
+    let answered = false;
+    void run(async () => {
+      try {
+        const applied = await applyPastedText(event.data.text, new Date(), true);
+        if (applied) {
+          showTab("entry");
+          showSection("entry", "battle");
+          window.scrollTo(0, 0);
+        }
+        postViewer({ type: "result", id, ok: applied, message: applied
+          ? `${$("pasteInfo").textContent} 対戦はまだ保存されていません。` : "反映をキャンセルしました。" });
+        answered = true;
+      } catch (error) {
+        postViewer({ type: "result", id, ok: false, message: "反映できませんでした。記録アプリのエラーを確認してください。" });
+        answered = true;
+        throw error;
+      }
+    }).then(() => {
+      if (!answered) postViewer({ type: "result", id, ok: false,
+        message: "記録を保存できないため反映できません。記録アプリのエラーを確認してください。" });
+    });
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && viewerReady && state) {
+      void flush().then(() => sendViewerSnapshot(state), reportPersistenceFailure);
+    }
+  });
   showTab("entry");
   $("entryForm").addEventListener("invalid", event => {
     const panel = event.target.closest("[data-subpanel]");
@@ -1817,7 +1967,8 @@
       await applyPastedText(read.text, startedAt);
     });
   };
-  async function applyPastedText(text, startedAt) {
+  async function applyPastedText(text, startedAt, fromViewer = false) {
+    const before = structuredClone(state);
     $("saveEntry").textContent = "この対戦を保存";
     state.paste = text;
     await persist();
@@ -1835,25 +1986,26 @@
         next.draft.values = M.applyUnknownPlayer(next.draft.values, name);
         next.draft.status = "pending";
       }
-      if (!confirmDraftReplacement(state.draft.values, next.draft.values)) {
+      if (!fromViewer && !confirmDraftReplacement(state.draft.values, next.draft.values)) {
         updateSaveWarning();
-        return;
+        return false;
       }
       next.draft = M.startOpponentTime(next.draft, next.draft.values, next.settings.shopAliases, startedAt);
       await persist(next);
       state = next;
+      rememberDraftApplication(before);
       renderDraft();
       if (candidates.length) renderSuggestions("opponent");
       $("pasteInfo").textContent = candidates.length
         ? "名前を読み取りました。検索候補をクリックして反映してください。"
         : "名前を反映しました。過去候補がないため相手関連の欄は空欄にしました。";
-      return;
+      return true;
     }
     const applied = M.applyPasteWithHistory(state.draft.values, text,
       state.records, state.settings.shopAliases, state.draft.id);
-    if (!confirmDraftReplacement(state.draft.values, applied.values)) {
+    if (!fromViewer && !confirmDraftReplacement(state.draft.values, applied.values)) {
       updateSaveWarning();
-      return;
+      return false;
     }
     const next = structuredClone(state);
     next.draft.values = applied.values;
@@ -1862,11 +2014,13 @@
     next.playerSearch = "";
     await persist(next);
     state = next;
+    rememberDraftApplication(before);
     renderDraft();
     if (!applied.matched) renderSuggestions("opponent");
     $("pasteInfo").textContent = applied.matched
       ? "4列と前回情報を反映・保存しました。"
       : "4列を反映・保存しました。一致する過去記録がありません。所属店舗を確認するか、相手候補を選んでください。";
+    return true;
   }
   $("entryForm").onsubmit = event => {
     event.preventDefault();
@@ -1892,11 +2046,27 @@
       next.playerSearch = "";
       await persist(next);
       state = next;
+      clearDraftUndo();
       renderDraft();
       renderRecords();
       $("saveEntry").textContent = `保存完了（仮No. ${number}）`;
     });
   };
+  $("undoEntry").onclick = () => run(async () => {
+    if (!draftUndo) return;
+    const next = structuredClone(state);
+    const result = M.undoDraftApplication(next.draft, draftUndo.before, draftUndo.after, draftUndo.editedFields);
+    if (result.draft.values.opponent !== next.draft.values.opponent &&
+        (next.playerSearch || "") === draftUndo.afterSearch) next.playerSearch = draftUndo.beforeSearch;
+    next.draft = result.draft;
+    await persist(next);
+    state = next;
+    clearDraftUndo();
+    renderDraft();
+    $("pasteInfo").textContent = result.restored
+      ? "直前の反映を元に戻しました。反映後に編集した項目は保持しました。"
+      : "戻せる項目はありません。反映後の入力は保持しました。";
+  });
   $("newEntry").onclick = () => run(async () => {
     if (!confirm("現在の下書きを破棄しますか？ 保存済みの対戦は消えません。")) return;
     const next = structuredClone(state);
@@ -1905,6 +2075,7 @@
     next.playerSearch = "";
     await persist(next);
     state = next;
+    clearDraftUndo();
     renderDraft();
     $("saveEntry").textContent = "この対戦を保存";
   });
@@ -2338,6 +2509,7 @@
         state.temporaryNoCounters, data.temporaryNoCounters);
       await persist(next);
       state = next;
+      clearDraftUndo();
       renderDraft();
       renderSettings();
       renderRecords();
@@ -2418,6 +2590,10 @@
     } catch (error) {
       $("maintenanceInfo").textContent = "初期化は完了していません。上部のエラーを確認してください。";
       throw new Error(`初期化は完了していません。オフライン登録やキャッシュだけが整理された可能性があります。記録・下書き・設定の消去は完了していません。\n${error.message}`);
+    }
+    if (viewerReady) {
+      try { postViewer({ type: "clear" }); }
+      catch (error) { report(new Error(`初期化は完了しましたが、Viewerへ通知できませんでした。Viewerを閉じてください。（${error.message}）`)); }
     }
     finishReset();
   });

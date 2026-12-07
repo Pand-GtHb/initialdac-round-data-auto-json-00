@@ -358,6 +358,84 @@
     return hasCurrentOpponentTime(record, aliases) && record.opponentConfirmedAt.slice(0, 10) === date
       ? `${date} ${record.opponentConfirmedAt.slice(11, 19)}` : date;
   }
+  function undoDraftApplication(current, before, after, editedFields = []) {
+    if (current.id !== before.id || current.id !== after.id) throw new Error("Undo対象の下書きが変わっています。");
+    const draft = structuredClone(current);
+    const edited = new Set(editedFields);
+    const identityUnchanged = ["opponent", "homeShop", "date"].every(key =>
+      !edited.has(key) && current.values[key] === after.values[key]);
+    let restored = 0;
+    for (const [key] of fields) {
+      if (edited.has(key) || (key === "normalizedName" &&
+          (edited.has("opponent") || current.values.opponent !== after.values.opponent))) continue;
+      if (before.values[key] !== after.values[key] && current.values[key] === after.values[key]) {
+        draft.values[key] = before.values[key];
+        restored++;
+      }
+    }
+    if (identityUnchanged) {
+      for (const key of ["status", "opponentConfirmedAt", "opponentConfirmedIdentity", "opponentTimeMode"]) {
+        if (JSON.stringify(before[key]) === JSON.stringify(after[key]) ||
+            JSON.stringify(current[key]) !== JSON.stringify(after[key])) continue;
+        if (before[key] === undefined) delete draft[key];
+        else draft[key] = structuredClone(before[key]);
+      }
+    }
+    return { draft, restored };
+  }
+  function viewerRankKey(rank, stars) {
+    const value = Catalog.normalizeStars(stars || "");
+    if (rank === "PRIDE") {
+      if (!/^\d+(?:\.\d+)?$/.test(value)) return null;
+      const points = Number(value);
+      if (!Number.isFinite(points) || points < 1) return null;
+      if (points <= 99) return "P_A";
+      if (points >= 100 && points <= 499) return "P_B";
+      if (points >= 500 && points <= 999) return "P_C";
+      if (points >= 1000 && points <= 4999) return "P_D";
+      if (points >= 5000 && points <= 9999) return "P_E";
+      if (points >= 10000 && points <= 49999) return "P_F";
+      if (points < 50000) return null;
+      return "P_G";
+    }
+    if (rank !== "ルビー") return null;
+    return /^★{1,8}$/.test(value) ? `R${value.length}` : null;
+  }
+  function viewerDayKey(at) {
+    return new Date(at + (9 - 4) * 60 * 60 * 1000).toISOString().slice(0, 10);
+  }
+  function viewerSnapshot(records, values, aliases = {}, now = Date.now()) {
+    if (!Number.isFinite(now)) throw new Error("Viewer連携の日時が不正です。");
+    const day = viewerDayKey(now);
+    const matches = [];
+    for (const record of records) {
+      const v = record.values;
+      const name = v.opponent.trim();
+      const placeholder = record.id.startsWith("excel-datano:") &&
+        name === `相手不明 (Data_No. ${record.id.slice("excel-datano:".length)})`;
+      if (!name || !v.homeShop.trim() || placeholder) continue;
+      const date = normalizeCsvDate(v.date, "対戦");
+      const at = hasCurrentOpponentTime(record, aliases) && record.opponentConfirmedAt.slice(0, 10) === date
+        ? Date.parse(record.opponentConfirmedAt) : Date.parse(`${date}T00:00:00+09:00`);
+      if (!Number.isFinite(at)) throw new Error("Viewer連携の対戦日時が不正です。");
+      if (at > now || viewerDayKey(at) !== day) continue;
+      const rankKey = viewerRankKey(v.opponentRank, v.opponentStars);
+      matches.push({
+        name,
+        shop: shopKey(v.homeShop, aliases),
+        rank: v.opponentRank,
+        rankKey,
+        pridePoint: v.opponentRank === "PRIDE" && rankKey ? v.opponentStars : "",
+        area: v.battleArea,
+        at
+      });
+    }
+    return {
+      day,
+      myRankKey: values.myRank === "ルビー" ? viewerRankKey(values.myRank, values.myStars) : null,
+      matches
+    };
+  }
   function normalizeName(value) {
     return value.normalize("NFKC").replace(/[!-~]/g, c => String.fromCharCode(c.charCodeAt(0) + 0xfee0))
       .replace(/ /g, "\u3000");
@@ -1036,7 +1114,7 @@
     if (/^\s*'(?=[=+\-@])/.test(value)) return value.replace(/^(\s*)'/, "$1");
     return value;
   }
-  const api = { fields, defaultSettings, prefectures, recordSearchMatches, recordHistoryPage, opponentNameFilter, searchHighlightParts, formatWinRate, opponentWinRates, savedOpponentStats, excelHistoryStats, missingExcelBaselines, winRateColor, courseChoiceStats, formatCourseChoiceRate, formatCourseResult, playerSuggestions, applyPlayerCandidate, applyUnknownPlayer, syncDefaultOpponentRank, rankStarsError, adjustRankStars, teamSuggestions, newDraft, hasMatchDraft, withCourse, summarizeMatches, summarizePivot, summarizeTeams, sortCardNames, startOpponentTime, captureOpponentTime, hasCurrentOpponentTime, matchDateTime, normalizeName, shopKey, parsePaste, applyPaste, applyPasteWithHistory, mergeTemporaryCounters, nextTemporaryNo,
+  const api = { fields, defaultSettings, prefectures, recordSearchMatches, recordHistoryPage, opponentNameFilter, searchHighlightParts, formatWinRate, opponentWinRates, savedOpponentStats, excelHistoryStats, missingExcelBaselines, winRateColor, courseChoiceStats, formatCourseChoiceRate, formatCourseResult, playerSuggestions, applyPlayerCandidate, applyUnknownPlayer, syncDefaultOpponentRank, rankStarsError, adjustRankStars, teamSuggestions, newDraft, hasMatchDraft, withCourse, summarizeMatches, summarizePivot, summarizeTeams, sortCardNames, startOpponentTime, captureOpponentTime, hasCurrentOpponentTime, matchDateTime, undoDraftApplication, viewerRankKey, viewerSnapshot, normalizeName, shopKey, parsePaste, applyPaste, applyPasteWithHistory, mergeTemporaryCounters, nextTemporaryNo,
     validateSettings, validateDraft, validateRecord, validateBackup, withoutCardNumbers, findHistory, previousCourseMatch, previousOutcome, upsert, editAppRecord, mergeHistory, replaceHistory, toCsv, toImportCsv, toExcelCsv, toCardSlotsCsv, mergeImportCsv };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RecordModel = api;

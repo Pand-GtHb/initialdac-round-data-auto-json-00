@@ -145,6 +145,13 @@ test("Calc stats preserves empty, numeric conversion and non-finite results", ()
   }
 });
 
+test("Calc stats does not treat record-only candidates as zero RP", () => {
+  assert.deepEqual({ ...domain.calcStats([{ point: 2000 }, { __recordOnly: true }], 2) },
+    { cnt: 2, percent: 100, avg: 2000, min: 2000, max: 2000 });
+  assert.deepEqual({ ...domain.calcStats([{ __recordOnly: true }], 1) },
+    { cnt: 1, percent: 100, avg: null, min: null, max: null });
+});
+
 test("Calc stats handles large populations without spreading an argument list", () => {
   const list = Array.from({ length: 300000 }, (_, i) => ({ point: i }));
   const actual = domain.calcStats(list, list.length);

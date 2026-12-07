@@ -30,7 +30,7 @@ function worker(cache, otherTabs = 0) {
 
 test("cache cleanup retains current, active and waiting generations and unrelated app caches", async () => {
   const { api, deleted } = setup({
-    names: ["dac-record-poc-v95", "dac-record-poc-v96", "dac-record-poc-v97", `dac-record-poc-v${setup().api.version}`,
+    names: ["dac-record-poc-v95", "dac-record-poc-v96", "dac-record-poc-v97", setup().api.currentCache,
       "viewer-cache-v1", "dac-record-poc-other"],
     registered: [
       { scope, active: worker("dac-record-poc-v96"), waiting: worker("dac-record-poc-v97") },
@@ -121,6 +121,7 @@ test("worker reports other app windows only, excluding the requesting page and u
   });
   await pending;
   assert.equal(result.otherTabs, 1);
+  assert.equal(result.cache, setup().api.currentCache);
 });
 
 test("worker caches app assets but does not intercept Viewer requests on the same origin", async () => {

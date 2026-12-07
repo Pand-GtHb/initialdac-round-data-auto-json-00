@@ -46,7 +46,9 @@ h1 small { white-space: nowrap; }
   .header-row h1 small { font-size: .75rem; }
 }
 @media (max-width: 400px) {
-  .header-row h1 small { display: none; }
+  .header-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .header-card-row { grid-column: 1 / -1; grid-row: 2; }
+  .header-row #themeToggle { grid-column: 2; grid-row: 1; }
   .tabs button[data-tab="viewer"] { font-size: .75rem; }
 }
 h2 { font-size: 1.15rem; margin: .65em 0 .4em; border-bottom: 2px solid #6b8d7e; }
@@ -364,7 +366,7 @@ details > details { padding-left: .5rem; border-left: 2px solid #d5e2dc; }
 #field-opponentRank option { color: #172f29; background: white; }
 #field-behavior.brake-flash, #manual-behavior.brake-flash { background: #ad2635; color: white; }
 #field-behavior option { color: #172f29; background: white; }
-.entry-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.entry-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #newEntry { color: #a71919; }
 #quickCsv { margin-left: auto; min-width: 9rem; }
 #battleAreaButton { width: 100%; margin: 0; overflow-wrap: anywhere; }

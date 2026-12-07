@@ -116,6 +116,7 @@
     assignCandidateCrossBucketRanks,
     selectCrossBucketCandidates,
     selectWildcardCandidates,
+    buildShadowCandidateComparison,
     buildShadowCandidateComparisons,
     buildCandidateResurfacingDiagnostics
   } = ViewerMatching || {};
@@ -163,8 +164,8 @@ const STATE = {
   MATCHING: "matching"
 };
 
-const ANALYSIS_SCRIPT_VERSION = "analysis-v21-day-relative-area-20261116";
-const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v23_day_relative_area";
+const ANALYSIS_SCRIPT_VERSION = "analysis-v24-record-send";
+const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v26_record_send";
 const MAX_LOG_LINES = 100;
 const MONITOR_INTERVAL_MS = 10000;
 let monitorLogSession = 0;
@@ -281,6 +282,7 @@ function buildAnalysisDiagnostics() {
     cycleSec: p.__detail?.cycleSec ?? null,
     phaseCycleCount: p.__detail?.cycleCount ?? null,
     isPinkManaged: Boolean(p.__detail?.isPinkManaged),
+    battleArea: p.__battleArea || null,
     recentAreaBoost: p.__detail?.recentAreaAppliedBoost ?? null,
     basicAreaBoost: p.__detail?.areaBoost ?? null,
     combinedAreaBoost: Number.isFinite(p.__detail?.areaBoost) &&
@@ -357,9 +359,28 @@ function buildAnalysisDiagnostics() {
     scoringConfig: State.scoringConfig,
     slotPlan: State.matchingSlotPlan,
     copyAreaHistory: State.copyAreaHistory,
+    historySource: "confirmed-records",
+    areaField: "__battleArea",
     evaluationTimeMs: State.matchingContext.evaluationTimeMs
   })) {
     comparisons.push(finish(result.id, result.parameters, result.selected, {
+      status: result.status, evaluatedCandidateCount: State.matchingScoredAll.length
+    }));
+  }
+  for (const weight of [0, 0.05, 0.10, 0.20]) {
+    const config = {
+      ...State.scoringConfig,
+      experimental: {
+        ...State.scoringConfig.experimental,
+        dayRelativeArea: { ...State.scoringConfig.experimental.dayRelativeArea, weight }
+      }
+    };
+    const result = buildShadowCandidateComparison(State.matchingScoredAll, {
+      variant: "battleArea", battleAreaWeight: weight, scoringConfig: config, slotPlan: State.matchingSlotPlan,
+      copyAreaHistory: State.copyAreaHistory, historySource: "confirmed-records",
+      areaField: "__battleArea", evaluationTimeMs: State.matchingContext.evaluationTimeMs
+    });
+    comparisons.push(finish(`battle-area-weight-${weight.toFixed(2)}`, result.parameters, result.selected, {
       status: result.status, evaluatedCandidateCount: State.matchingScoredAll.length
     }));
   }
@@ -419,45 +440,17 @@ function persistCopyRecordLocally(record) {
   updateCopyStorageUsage();
 }
 
-function recordUnmatchedSearchMemo() {
+function recordUnmatchedSearchMemo(forceCopy = false) {
   const input = document.getElementById("searchInput");
   const searchMemo = String(input?.value ?? "").trim();
   if (!searchMemo) {
     logWarn("候補外記録：検索欄に照合用メモを入力してください");
     return;
   }
-  const id = State.latestCandidateEventIdForCopy ?? State.activeCandidateEventId;
-  const candidateEventId =
-    id && State.matchingContext?.mode !== "preview"
-      ? id
-      : null;
-  const t = Date.now();
-  const record = {
-    t, dk: buildDailyKey(), logSchemaVersion: ANALYSIS_LOG_SCHEMA_VERSION,
-    scriptVersion: ANALYSIS_SCRIPT_VERSION,
-    matchingScriptVersion: MATCHING_SCRIPT_VERSION,
-    recordKind: "unmatched-search-memo",
-    matchEventId: `manual-${crypto.randomUUID()}`,
-    searchMemo, n: null, shopname: null, opponentTier: null,
-    identityStatus: "unresolved", linkSource: candidateEventId
-      ? "automatic-latest-prediction" : "no-prediction-available",
-    candidateEventId, viewerTier: mapRankKeyToTierKey(State.myRankKey),
-    matchStartedAt: null, wasInTop10: null,
-    predictionSnapshotAvailable: false, unmatchedPlayer: true,
-    scoreSource: "unavailable",
-    populationAtCopy: {
-      integratedData: buildRankPopulationSnapshot(State.all),
-      filteredData: buildRankPopulationSnapshot(State.filtered)
-    },
-    integratedDataGeneratedAtAtCopy: State.generatedAt || null,
-    dataPresenceStatus: "user-reported-absent-not-verified",
-    dataPresenceObservedAt: t
-  };
-  persistCopyRecordLocally(record);
-  logEvent("copy", record, {
-    onError: message => logError(message),
-    onSaved: () => log(`候補外対戦メモを保存：${searchMemo}（相手名未確定）`)
-  });
+  if (isRecordFrame() && !forceCopy) {
+    sendToRecord(searchMemo, searchMemo, "", "memo");
+    return;
+  }
   let temporaryInput = null;
   try {
     temporaryInput = document.createElement("textarea");
@@ -667,6 +660,8 @@ const State = {
     offsetSec: 0
   },
   copyAreaHistory: [],
+  recordSnapshot: null,
+  recordCandidates: [],
   myRankKey: DEFAULT_MY_RANK_KEY,
   recentClicks: [],
   recentClickSet: null,
@@ -1332,8 +1327,16 @@ function applyRoundDataJson(
   State.all =
     records;
 
+  if (State.recordSnapshot) {
+    if (State.recordSnapshot.day.replace(/-/g, "") === buildDailyKey(new Date(), 540)) {
+      setRecordIntegration(State.recordSnapshot);
+    } else {
+      clearRecordIntegration();
+    }
+  }
+
   State.filtered =
-    [...State.all];
+    [...State.all, ...State.recordCandidates];
 
   const genTime =
     State.generatedAt
@@ -1374,15 +1377,17 @@ function applyRoundDataJson(
  [LAYER 4000] Persistence（localStorage / IndexedDB）- 委譲ラッパー
  ################################################################# */
 function checkAndCleanDailyState() {
-  return ViewerPersistence.checkAndCleanDailyState(State);
+  return ViewerPersistence.checkAndCleanDailyState(State, buildDailyKey(new Date(), 540));
 }
 
 function savePinkStateToStorage() {
-  return ViewerPersistence.savePinkStateToStorage(State);
+  return ViewerPersistence.savePinkStateToStorage(State, globalThis.localStorage,
+    { today: buildDailyKey(new Date(), 540) });
 }
 
 function restorePinkStateFromStorage() {
-  return ViewerPersistence.restorePinkStateFromStorage(State);
+  return ViewerPersistence.restorePinkStateFromStorage(State, globalThis.localStorage,
+    { today: buildDailyKey(new Date(), 540) });
 }
 
 
@@ -2352,6 +2357,321 @@ function startUpdateWatch() {
 /* =========================================================
  [6000] Pink Target:getPinkTarget【State】（旧 [7073]）
 ========================================================= */
+function buildRecordIntegration(snapshot, players, areas, now = Date.now()) {
+  const day = buildDailyKey(new Date(now), 540);
+  if (!snapshot || snapshot.day?.replace(/-/g, "") !== day || !Array.isArray(snapshot.matches)) {
+    throw new Error("記録アプリの当日実績が不正です。");
+  }
+  const areaKeys = new Map();
+  for (const [key, name] of Object.entries(areas)) {
+    if (areaKeys.has(name)) areaKeys.set(name, null);
+    else areaKeys.set(name, key);
+  }
+  const playerCounts = new Map();
+  const playerIdentities = new Map();
+  for (const player of players) {
+    const key = buildPlayerIdentityKey(player);
+    playerCounts.set(key, (playerCounts.get(key) || 0) + 1);
+    playerIdentities.set(key, JSON.stringify([
+      normalizePlayerName(player.name ?? ""), normalizePlayerName(player.shopname ?? "")
+    ]));
+  }
+  const targets = {};
+  const latest = new Map();
+  const identities = new Map();
+  const areaHistory = [];
+  const sorted = [...snapshot.matches].sort((a, b) => a.at - b.at);
+  for (const match of sorted) {
+    if (!match || typeof match.name !== "string" || typeof match.shop !== "string" ||
+        typeof match.area !== "string" || !match.name.trim() || !match.shop.trim() ||
+        !Number.isFinite(match.at) || match.at > now ||
+        buildDailyKey(new Date(match.at), 540) !== day) {
+      throw new Error("記録アプリの対戦実績が不正です。");
+    }
+    const player = { name: match.name, shopname: match.shop };
+    const key = buildPlayerIdentityKey(player);
+    const identity = JSON.stringify([normalizePlayerName(match.name), normalizePlayerName(match.shop)]);
+    if (!identities.has(key)) identities.set(key, new Set());
+    identities.get(key).add(identity);
+  }
+  for (const match of sorted) {
+    const key = buildPlayerIdentityKey({ name: match.name, shopname: match.shop });
+    const identity = JSON.stringify([normalizePlayerName(match.name), normalizePlayerName(match.shop)]);
+    if (identities.get(key).size !== 1) continue;
+    if ((playerCounts.get(key) || 0) > 1 ||
+        (playerCounts.has(key) && playerIdentities.get(key) !== identity)) continue;
+    const area = areaKeys.get(match.area);
+    const existing = targets[key];
+    const history = [...(existing?.history || []), match.at].slice(-5);
+    targets[key] = {
+      key, name: match.name, shopname: match.shop, rankKey: match.rankKey,
+      copyCount: (existing?.copyCount || 0) + 1,
+      firstCopiedAt: existing?.firstCopiedAt ?? match.at,
+      lastCopiedAt: match.at, dailyKey: day, history,
+      battleArea: area ?? ""
+    };
+    latest.set(key, match);
+    if (area !== undefined && area !== null) areaHistory.push({ t: match.at, area });
+  }
+  const candidates = [];
+  for (const [key, match] of latest) {
+    if (playerCounts.has(key)) continue;
+    const ruby = /^R[1-8]$/.test(match.rankKey || "");
+    const pride = /^P_[A-G]$/.test(match.rankKey || "");
+    if (!ruby && !pride) continue;
+    const candidate = {
+      name: match.name, shopname: match.shop,
+      area: areaKeys.get(match.area) ?? "",
+      updateDate: new Date(match.at + 9 * 60 * 60 * 1000).toISOString().slice(0, 19).replace("T", " "),
+      onlineBattleRankId: ruby ? RUBY_ID : "",
+      starCnt: ruby ? Number(match.rankKey.slice(1)) : 0,
+      pridePoint: pride ? match.pridePoint : "",
+      __recordOnly: true
+    };
+    if (getPlayerRankKey(candidate) !== match.rankKey) continue;
+    candidates.push(candidate);
+  }
+  return { targets, areaHistory, candidates };
+}
+
+function setRecordIntegration(snapshot, now = Date.now()) {
+  if (!snapshot || (snapshot.myRankKey !== null && !/^R[1-8]$/.test(snapshot.myRankKey))) {
+    throw new Error("記録アプリの自ランクが不正です。");
+  }
+  const integration = buildRecordIntegration(snapshot, State.all, AreaList, now);
+  State.recordSnapshot = snapshot;
+  State.recordCandidates = integration.candidates;
+  State.pinkTargets = integration.targets;
+  State.copyAreaHistory = integration.areaHistory;
+  State.phaseAdjust.pink = 0;
+  State.phaseDiag.pink = { sampleCount: 0, trust: 0, adjustValue: 0 };
+  State.pinkCycleState = null;
+  if (snapshot.myRankKey !== null) {
+    syncMyRankSelection(snapshot.myRankKey);
+    const select = document.getElementById("myRankSelect");
+    if (select && [...select.options].some(option => option.value === snapshot.myRankKey)) {
+      select.value = snapshot.myRankKey;
+    }
+  } else {
+    logWarn("[記録連携] 記録アプリのルビーの星数が未設定のため、自ランクはViewerで確認してください。");
+  }
+  if (State.scoringConfig?.phase?.pink) calcPinkCycle({ learn: true });
+}
+
+function clearRecordIntegration() {
+  State.recordSnapshot = null;
+  State.recordCandidates = [];
+  State.filtered = State.filtered.filter(player => !player.__recordOnly);
+  State.pinkTargets = {};
+  State.copyAreaHistory = [];
+  State.phaseAdjust.pink = 0;
+  State.phaseDiag.pink = { sampleCount: 0, trust: 0, adjustValue: 0 };
+  State.pinkCycleState = null;
+}
+
+const RECORD_CHANNEL = "dac-record-viewer-v1";
+const RECORD_PARENT_ORIGIN = "https://pand-gthb.github.io";
+let recordBridgeConnected = false;
+let recordBridgeLastSnapshot = "";
+const recordBridgePending = new Map();
+
+function showRecordBridgeStatus(connected) {
+  const status = document.getElementById("recordLinkStatus");
+  if (status) status.hidden = !connected;
+}
+
+function isRecordFrame() {
+  return typeof window !== "undefined" && window.parent && window.parent !== window;
+}
+
+function expireRecordIntegration() {
+  if (!State.recordSnapshot ||
+      State.recordSnapshot.day.replace(/-/g, "") === buildDailyKey(new Date(), 540)) return;
+  clearRecordIntegration();
+  recordBridgeConnected = false;
+  showRecordBridgeStatus(false);
+  if (isRecordFrame()) window.parent.postMessage({ channel: RECORD_CHANNEL, type: "ready" }, RECORD_PARENT_ORIGIN);
+}
+
+function refreshRecordDisplay() {
+  applyFilters();
+  buildSummary();
+  if (isCurrentView(STATE.MATCHING)) {
+    const mode = State.matchingContext?.mode || "matching";
+    const offsetSec = Number(State.matchingContext?.offsetSec) || 0;
+    const clickedAtMs = Date.now();
+    buildMatchingCandidates({ clickedAtMs, evaluationTimeMs: clickedAtMs + offsetSec * 1000, offsetSec, mode });
+    renderMatchingHeader();
+    renderMatchingTable();
+  } else if (isCurrentView(STATE.DETAIL)) {
+    if (State.currentDetailType === "area") renderAreaDetailTable(Number(State.currentDetailKey));
+    else renderDetailTable();
+  } else {
+    renderSummary();
+  }
+}
+
+function logRecordSend(request, outcome) {
+  logEvent("record-send", {
+    requestId: request.id, requestedAt: request.requestedAt,
+    logSchemaVersion: ANALYSIS_LOG_SCHEMA_VERSION, scriptVersion: ANALYSIS_SCRIPT_VERSION,
+    action: request.action, name: request.name, shop: request.shop, outcome,
+    candidateEventId: request.candidateEventId
+  }, { onError: message => logError(message) });
+}
+
+function sendToRecord(text, playerName = "", shopName = "", action = "name") {
+  const request = { id: crypto.randomUUID(), requestedAt: Date.now(),
+    action, name: playerName || text, shop: shopName,
+    candidateEventId: State.matchingContext?.mode === "preview" ? null
+      : State.latestCandidateEventIdForCopy ?? State.activeCandidateEventId ?? null };
+  logRecordSend(request, "pending");
+  if (!recordBridgeConnected) {
+    logRecordSend(request, "disconnected");
+    logWarn("[記録連携] 記録アプリに接続されていません。記録アプリとViewerを最新版にして再読み込みするか、右クリック・長押しの「コピー」を利用してください。");
+    return false;
+  }
+  const timer = setTimeout(() => {
+    recordBridgePending.delete(request.id);
+    logRecordSend(request, "timeout");
+    logError("記録アプリから応答がありません。下書きを確認してから再送してください。");
+  }, 10000);
+  recordBridgePending.set(request.id, { timer, request });
+  try {
+    window.parent.postMessage({ channel: RECORD_CHANNEL, type: "apply", id: request.id, text }, RECORD_PARENT_ORIGIN);
+  } catch (error) {
+    clearTimeout(timer);
+    recordBridgePending.delete(request.id);
+    logRecordSend(request, "error");
+    logError(`記録アプリへの送信に失敗しました：${error.message}`);
+    return false;
+  }
+  return true;
+}
+
+function setupRecordBridge() {
+  if (!isRecordFrame()) return;
+  window.addEventListener("message", event => {
+    if (event.origin !== RECORD_PARENT_ORIGIN || event.source !== window.parent ||
+        !event.data || event.data.channel !== RECORD_CHANNEL) return;
+    if (event.data.type === "snapshot") {
+      try {
+        const fingerprint = JSON.stringify(event.data.payload);
+        if (!recordBridgeConnected || fingerprint !== recordBridgeLastSnapshot) {
+          setRecordIntegration(event.data.payload);
+          refreshRecordDisplay();
+          recordBridgeLastSnapshot = fingerprint;
+        }
+        recordBridgeConnected = true;
+        showRecordBridgeStatus(true);
+        window.parent.postMessage({ channel: RECORD_CHANNEL, type: "snapshot-ok", id: event.data.id }, RECORD_PARENT_ORIGIN);
+      } catch (error) {
+        clearRecordIntegration();
+        recordBridgeConnected = false;
+        showRecordBridgeStatus(false);
+        recordBridgeLastSnapshot = "";
+        logError(`記録アプリの実績を反映できません：${error.message}`);
+        try {
+          refreshRecordDisplay();
+        } catch (displayError) {
+          logError(`Viewerの表示を更新できません。再読み込みしてください：${displayError.message}`);
+        }
+        window.parent.postMessage({ channel: RECORD_CHANNEL, type: "snapshot-error", id: event.data.id }, RECORD_PARENT_ORIGIN);
+      }
+    } else if (event.data.type === "clear") {
+      clearRecordIntegration();
+      recordBridgeConnected = false;
+      showRecordBridgeStatus(false);
+      recordBridgeLastSnapshot = "";
+      refreshRecordDisplay();
+    } else if (event.data.type === "result" && typeof event.data.id === "string" &&
+               recordBridgePending.has(event.data.id)) {
+      const pending = recordBridgePending.get(event.data.id);
+      clearTimeout(pending.timer);
+      recordBridgePending.delete(event.data.id);
+      logRecordSend(pending.request, event.data.ok === true ? "success" : "error");
+      if (event.data.ok === true) log(`[記録連携] ${String(event.data.message || "記録アプリに送信しました。")}`);
+      else logWarn(`[記録連携] ${String(event.data.message || "記録アプリに反映できませんでした。")}`);
+    }
+  });
+  window.parent.postMessage({ channel: RECORD_CHANNEL, type: "ready" }, RECORD_PARENT_ORIGIN);
+}
+
+let playerActionPress = null;
+let suppressedPlayerClick = null;
+let playerActionDialog = null;
+
+function cancelPlayerActionPress() {
+  if (playerActionPress) clearTimeout(playerActionPress.timer);
+  playerActionPress = null;
+}
+
+function movePlayerActionPress(event) {
+  if (playerActionPress && (Math.abs(event.clientX - playerActionPress.x) > 8 ||
+      Math.abs(event.clientY - playerActionPress.y) > 8)) cancelPlayerActionPress();
+}
+
+function startPlayerActionPress(event, text, playerName, shopName, action) {
+  if (!isRecordFrame() || event.pointerType !== "touch") return;
+  cancelPlayerActionPress();
+  const target = event.currentTarget;
+  playerActionPress = {
+    x: event.clientX, y: event.clientY,
+    timer: setTimeout(() => {
+      playerActionPress = null;
+      suppressedPlayerClick = target;
+      setTimeout(() => { if (suppressedPlayerClick === target) suppressedPlayerClick = null; }, 1000);
+      showPlayerActionMenu(event, text, playerName, shopName, action);
+    }, 550)
+  };
+}
+
+function handlePlayerAction(event, text, playerName, shopName, action) {
+  if (suppressedPlayerClick === event.currentTarget) {
+    suppressedPlayerClick = null;
+    return;
+  }
+  if (action === "memo") recordUnmatchedSearchMemo();
+  else copyToClipboard(text, playerName, shopName, action);
+}
+
+function showPlayerActionMenu(event, text, playerName, shopName, action) {
+  if (!isRecordFrame()) return;
+  event.preventDefault();
+  if (playerActionDialog) return;
+  const dialog = document.createElement("dialog");
+  const prompt = document.createElement("p");
+  prompt.textContent = "操作を選択してください。";
+  dialog.appendChild(prompt);
+  for (const [label, selected] of [["記録へ送る", action], ["コピー", "copy"]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.onclick = () => {
+      dialog.close();
+      if (action === "memo" && selected === "copy") recordUnmatchedSearchMemo(true);
+      else if (action === "memo") recordUnmatchedSearchMemo();
+      else copyToClipboard(text, playerName, shopName, selected);
+    };
+    dialog.appendChild(button);
+  }
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.textContent = "キャンセル";
+  cancel.onclick = () => dialog.close();
+  dialog.appendChild(cancel);
+  dialog.addEventListener("close", () => { dialog.remove(); playerActionDialog = null; });
+  document.body.appendChild(dialog);
+  playerActionDialog = dialog;
+  if (typeof dialog.showModal !== "function") {
+    dialog.remove();
+    playerActionDialog = null;
+    logError("操作メニューを表示できません。このブラウザでは通常クリックまたはコピーを利用してください。");
+    return;
+  }
+  dialog.showModal();
+}
+
 function getPinkTarget(player) {
 
   /*
@@ -2376,7 +2696,7 @@ function getPinkTarget(player) {
 
   if (directTarget) {
 
-    if (isPinkTargetStale(directTarget)) {
+    if (isPinkTargetStale(directTarget, buildDailyKey(new Date(), 540))) {
       delete State.pinkTargets[directKey];
       return null;
     }
@@ -2431,7 +2751,7 @@ function getPinkTarget(player) {
       resolvedEntry
     ] = fallbackEntry;
 
-    if (isPinkTargetStale(resolvedEntry)) {
+    if (isPinkTargetStale(resolvedEntry, buildDailyKey(new Date(), 540))) {
       delete State.pinkTargets[legacyKey];
       return null;
     }
@@ -3470,6 +3790,8 @@ async function seedPhaseAdjustFromCopyHistory() {
 
     for (const rec of records) {
 
+      if (rec.matchConfirmed === false) continue;
+
       const sb = rec?.scoreBreakdown;
 
       const signedPhaseError =
@@ -4250,7 +4572,7 @@ function getCandidateTimingLog(player, evaluationTimeMs) {
   return {
     phaseAnchorAtMs,
     phaseAnchorType: phaseAnchorAtMs === null
-      ? "unavailable" : target ? "pink-last-copy" : "last-update",
+      ? "unavailable" : target ? "pink-last-match" : "last-update",
     lastUpdate: player?.updateDate ?? null,
     lastUpdateAtMs,
     lastUpdateAgeSec: lastUpdateAtMs === null ? null : (evaluationTimeMs - lastUpdateAtMs) / 1000,
@@ -4667,6 +4989,7 @@ function buildMatchingCandidates(
     offsetSec = 0
   } = {}
 ) {
+  expireRecordIntegration();
 
   if (!saveEvent) {
     State.latestCandidateEventIdForCopy =
@@ -4698,6 +5021,7 @@ function buildMatchingCandidates(
   const baseWithRank =
     base.map(p => ({
       ...p,
+      __battleArea: getPinkTarget(p)?.battleArea ?? "",
       __rankKey:
         getPlayerRankKey(
           p
@@ -4849,7 +5173,7 @@ function buildMatchingCandidates(
 
   const areaDensityContext =
     buildAreaDensityContext(
-      State.filtered
+      State.filtered.filter(p => !p.__recordOnly)
     );
 
   applyCandidateSlotScores(
@@ -4859,10 +5183,11 @@ function buildMatchingCandidates(
 
   applyCandidateAreaHistoryBoost(
     scoredAll,
-    { assignSlotRanks: true, copyAreaHistory: State.copyAreaHistory.filter(record => record.t <= evaluationTimeMs) }
+    { assignSlotRanks: true, copyAreaHistory: State.copyAreaHistory.filter(record => record.t <= evaluationTimeMs),
+      areaField: "__battleArea" }
   );
 
-  applyCandidateDayRelativeAreaBoost(scoredAll, { evaluationTimeMs });
+  applyCandidateDayRelativeAreaBoost(scoredAll, { evaluationTimeMs, areaField: "__battleArea" });
 
   if (mode !== "preview") {
     applyCandidateAreaPhaseDiagnostics(
@@ -5125,6 +5450,7 @@ function getMatchingDisplayList(list = State.matchingList || []) {
  [9000] Filter Engine:applyFilters【State】【DOM】（旧 [5000]）
 ========================================================= */
 function applyFilters() {
+  expireRecordIntegration();
 
   const minutes =
     readRangeMinutes();
@@ -5231,7 +5557,7 @@ function applyFilters() {
   let invalidCount = 0;
 
   State.filtered =
-    State.all.filter(
+    [...State.all, ...State.recordCandidates].filter(
       p => {
 
         if (
@@ -5262,7 +5588,7 @@ function applyFilters() {
 
         validCount++;
 
-        return (
+        return p.__recordOnly || (
           date.getTime() >=
           filterStartMs
         );
@@ -5558,7 +5884,8 @@ function applyMatchingFilter(
 function copyToClipboard(
   text,
   playerName = "",
-  shopName = ""
+  shopName = "",
+  action = "copy"
 ) {
   if (
     isCurrentView(STATE.MATCHING) &&
@@ -5570,89 +5897,14 @@ function copyToClipboard(
     );
     return;
   }
-
-  const afterCopySuccess = () => {
-
-    const copyRecord =
-      saveCopyEventUnified(
-        playerName,
-        shopName
-      );
-
-    logEvent(
-      "copy",
-      copyRecord,
-      { onError: message => logError(message) }
-    );
-
-    /*
-     * Pink管理用
-     * 名前＋店舗名を直接渡す
-     */
-    recordClickFromCopiedInfo(
-      playerName,
-      shopName
-    );
-
-    log(
-      `コピー: ${text}`
-    );
-
-    const matchingContext =
-      State.matchingContext || {};
-
-    const clickedAtMs =
-      Date.now();
-
-    const offsetSec =
-      isCurrentView(STATE.MATCHING)
-        ? Number(
-            matchingContext.offsetSec
-          ) || 0
-        : 0;
-
-    buildMatchingCandidates({
-      clickedAtMs,
-      evaluationTimeMs:
-        clickedAtMs +
-        offsetSec * 1000,
-      offsetSec,
-      mode: "matching",
-      saveEvent: false
-    });
-
-    if (
-      isCurrentView(
-        STATE.MATCHING
-      )
-    ) {
-
-      renderMatchingHeader();
-
-      renderMatchingTable();
-
-    } else if (
-      isCurrentView(
-        STATE.DETAIL
-      )
-    ) {
-
-      if (State.currentDetailType === "area") {
-        renderAreaDetailTable(Number(State.currentDetailKey));
-      } else {
-        renderDetailTable();
-      }
-
-    } else {
-
-      renderSummary();
-
-    }
-  };
+  if (isRecordFrame() && (action === "four" || action === "name")) {
+    sendToRecord(text, playerName, shopName, action);
+    return;
+  }
 
   navigator.clipboard
     .writeText(text)
-    .then(afterCopySuccess)
+    .then(() => log("コピーしました。"))
     .catch(
       () =>
         logError(
@@ -5941,16 +6193,6 @@ async function exportTodayViewerLogsAsJSON() {
   const endTs =
     endDate.getTime();
 
-  let copyEvents;
-  try {
-    const raw = localStorage.getItem(LOG_STORAGE_KEYS.copyEvents + dateKey);
-    copyEvents = raw === null ? [] : JSON.parse(raw);
-    if (!Array.isArray(copyEvents)) throw new Error("コピー記録が配列ではありません");
-  } catch (error) {
-    logError(`分析JSON出力中止：コピー記録の読込失敗：${error.message}`);
-    return;
-  }
-
   const payload = {
 
     exportedAt:
@@ -5973,7 +6215,7 @@ async function exportTodayViewerLogsAsJSON() {
       State.scoringConfig ? getScoringConfigSnapshot() : null,
     pinkCycleState: State.pinkCycleState ? { ...State.pinkCycleState } : null,
 
-    copyEvents,
+    recordSendEvents: [],
 
     candidateEvents: [],
 
@@ -6004,15 +6246,14 @@ async function exportTodayViewerLogsAsJSON() {
         activeDb.transaction(
           [
             LOG_STORE.candidateEvents,
-            LOG_STORE.events,
-            LOG_STORE.copyEvents
+            LOG_STORE.events
           ],
           "readonly"
         );
 
       const stored = await new Promise((resolve, reject) => {
         const result = {};
-        for (const name of [LOG_STORE.candidateEvents, LOG_STORE.events, LOG_STORE.copyEvents]) {
+        for (const name of [LOG_STORE.candidateEvents, LOG_STORE.events]) {
           const req = tx.objectStore(name).getAll();
           req.onsuccess = () => { result[name] = req.result; };
           req.onerror = () => reject(req.error ?? new Error("ログ読込失敗"));
@@ -6021,13 +6262,6 @@ async function exportTodayViewerLogsAsJSON() {
         tx.onabort = () => reject(tx.error ?? new Error("ログ読込中断"));
       });
       const candidates = stored[LOG_STORE.candidateEvents];
-      const copyKey = record => record.matchEventId ??
-        `${record.t}|${buildPlayerIdentityKey({ name: record.n ?? record.name, shopname: record.shopname })}`;
-      payload.copyEvents = [...new Map([
-        ...copyEvents,
-        ...stored[LOG_STORE.copyEvents].filter(record => record.t >= startTs && record.t <= endTs)
-      ].map(record => [copyKey(record), record])).values()].sort((a, b) => a.t - b.t);
-
       payload.candidateEvents =
         candidates.filter(
           x => {
@@ -6046,6 +6280,9 @@ async function exportTodayViewerLogsAsJSON() {
         );
 
       const events = stored[LOG_STORE.events];
+
+      payload.recordSendEvents = events.filter(event =>
+        event?.e === "record-send" && event.t >= startTs && event.t <= endTs);
 
       payload.runtimeEvents =
         events.filter(
@@ -6545,6 +6782,7 @@ function saveCopyEventUnified(
         ANALYSIS_LOG_SCHEMA_VERSION,
       scriptVersion: ANALYSIS_SCRIPT_VERSION,
       matchingScriptVersion: MATCHING_SCRIPT_VERSION,
+      matchConfirmed: false,
 
       dk:
         buildDailyKey(),
@@ -6647,7 +6885,7 @@ function saveCopyEventUnified(
       : Date.now();
     scoredPlayer =
       buildCandidateScore(
-        player,
+        { ...player, __battleArea: getPinkTarget(player)?.battleArea ?? "" },
         State.matchingTierCounts,
         buildViewerHistoricalContext(
           State.myRankKey
@@ -6658,7 +6896,7 @@ function saveCopyEventUnified(
     applyCandidateSlotScores(
       [scoredPlayer],
       buildAreaDensityContext(
-        State.filtered
+        State.filtered.filter(p => !p.__recordOnly)
       ),
       [
         ...State.matchingScoredAll,
@@ -6677,10 +6915,11 @@ function saveCopyEventUnified(
 
     applyCandidateAreaHistoryBoost(
       diagnosticCandidates,
-      { copyAreaHistory: State.copyAreaHistory.filter(record => record.t <= copyEvaluationTimeMs) }
+      { copyAreaHistory: State.copyAreaHistory.filter(record => record.t <= copyEvaluationTimeMs),
+        areaField: "__battleArea" }
     );
 
-    applyCandidateDayRelativeAreaBoost(diagnosticCandidates, { evaluationTimeMs: copyEvaluationTimeMs });
+    applyCandidateDayRelativeAreaBoost(diagnosticCandidates, { evaluationTimeMs: copyEvaluationTimeMs, areaField: "__battleArea" });
 
     applyCandidateAreaPhaseDiagnostics(
       diagnosticCandidates
@@ -6794,6 +7033,7 @@ function saveCopyEventUnified(
       ANALYSIS_LOG_SCHEMA_VERSION,
     scriptVersion: ANALYSIS_SCRIPT_VERSION,
     matchingScriptVersion: MATCHING_SCRIPT_VERSION,
+    matchConfirmed: false,
 
     dk:
       buildDailyKey(),
@@ -6916,7 +7156,6 @@ function saveCopyEventUnified(
 
   persistCopyRecordLocally(record);
 
-  appendCopyAreaHistory(record);
 
   return record;
 
@@ -7216,9 +7455,6 @@ function recordClickFromCopiedInfo(
 
         encounterCount:
           Number(
-            getEncounterHistory(
-              player
-            )?.count ||
             pinkTarget.copyCount ||
             0
           ),
@@ -7935,7 +8171,7 @@ function saveCandidateEvent(
           null,
 
         encounterCount:
-          getEncounterHistory(p)?.count ?? 0
+          getPinkTarget(p)?.copyCount ?? 0
 
       })),
 
@@ -8636,6 +8872,9 @@ async function init() {
   updateCopyStorageUsage();
 
   restorePinkStateFromStorage();
+  State.pinkTargets = {};
+  State.phaseAdjust.pink = 0;
+  State.pinkCycleState = null;
 
   startProgress();
 
@@ -8746,8 +8985,6 @@ async function init() {
 
   await Promise.all(recoveryTasks);
 
-  await loadCopyAreaHistory();
-
   await seedPhaseAdjustFromCopyHistory();
 
   if (roundDataLoaded) {
@@ -8784,6 +9021,7 @@ async function init() {
   await loadUpdateWatchConfig();
 
   startUpdateWatch();
+  setupRecordBridge();
 }
 
 
@@ -8881,6 +9119,9 @@ async function init() {
     startUpdateWatch,
 
     // Learning State Operations
+    buildRecordIntegration,
+    setRecordIntegration,
+    clearRecordIntegration,
     getPinkTarget,
     registerPinkTarget,
     isCopiedPlayer,
@@ -8933,6 +9174,11 @@ async function init() {
 
     // Browser Actions & Export
     copyToClipboard,
+    handlePlayerAction,
+    showPlayerActionMenu,
+    startPlayerActionPress,
+    movePlayerActionPress,
+    cancelPlayerActionPress,
     downloadBlob,
     downloadCSV,
     exportSummaryCSV,

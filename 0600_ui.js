@@ -229,6 +229,7 @@ function buildPlayerRowHTML(
 
   const areaName =
     getAreaDisplayName(p.area);
+  const copiedArea = p.__recordOnly ? "" : areaName;
 
   const isPinkManaged =
     isCopiedPlayer(p);
@@ -249,7 +250,7 @@ function buildPlayerRowHTML(
         ? `★${"★".repeat(p.starCnt - 1)}`
         : p.pridePoint,
       p.name ?? "",
-      areaName,
+      copiedArea,
       fullShop
     ]
       .join("\t")
@@ -257,8 +258,16 @@ function buildPlayerRowHTML(
         /\r?\n/g,
         " "
       );
-  const copyHandler = value => escapeHtmlAttr(
-    `copyToClipboard(${JSON.stringify(value)},${JSON.stringify(p.name ?? "")},${JSON.stringify(fullShop)})`
+  const actionArgs = (value, action) =>
+    `${JSON.stringify(value)},${JSON.stringify(p.name ?? "")},${JSON.stringify(fullShop)},${JSON.stringify(action)}`;
+  const copyHandler = (value, action) => escapeHtmlAttr(
+    `handlePlayerAction(event,${actionArgs(value, action)})`
+  );
+  const menuHandler = (value, action) => escapeHtmlAttr(
+    `showPlayerActionMenu(event,${actionArgs(value, action)})`
+  );
+  const pressHandler = (value, action) => escapeHtmlAttr(
+    `startPlayerActionPress(event,${actionArgs(value, action)})`
   );
 
   const rowStateClass =
@@ -282,14 +291,24 @@ function buildPlayerRowHTML(
     >
       <td
         class="center clickable"
-        onclick="${copyHandler(copyValue)}"
+        onclick="${copyHandler(copyValue, "four")}"
+        oncontextmenu="${menuHandler(copyValue, "four")}"
+        onpointerdown="${pressHandler(copyValue, "four")}"
+        onpointerup="cancelPlayerActionPress()"
+        onpointercancel="cancelPlayerActionPress()"
+        onpointermove="movePlayerActionPress(event)"
       >
         ${isRuby ? starOrLevel : escapeHtmlAttr(starOrLevel)}
       </td>
 
       <td
         class="left player-name clickable ${playerNameClass}"
-        onclick="${copyHandler(p.name ?? "")}"
+        onclick="${copyHandler(p.name ?? "", "name")}"
+        oncontextmenu="${menuHandler(p.name ?? "", "name")}"
+        onpointerdown="${pressHandler(p.name ?? "", "name")}"
+        onpointerup="cancelPlayerActionPress()"
+        onpointercancel="cancelPlayerActionPress()"
+        onpointermove="movePlayerActionPress(event)"
       >
         ${escapeHtmlAttr(p.name ?? "")}${
           p.__crossBucket
@@ -299,13 +318,13 @@ function buildPlayerRowHTML(
       </td>
 
       <td class="center">
-        ${escapeHtmlAttr(areaName)}
+        ${p.__recordOnly && areaName ? "対戦：" : ""}${escapeHtmlAttr(areaName)}
       </td>
 
       <td
         class="left clickable"
         data-fullname="${escapeHtmlAttr(fullShop)}"
-        onclick="${copyHandler(fullShop)}"
+        onclick="${copyHandler(fullShop, "shop")}"
       >
         <div class="store-name">
           ${escapeHtmlAttr(shortShop)}
@@ -313,7 +332,7 @@ function buildPlayerRowHTML(
       </td>
 
       <td class="right">
-        ${fmt(p.point)}
+        ${p.__recordOnly ? "-" : fmt(p.point)}
       </td>
       
       <td class="left phase-last-update">
@@ -791,9 +810,9 @@ function ensureAreaSummaryStyles() {
       display: grid;
       grid-template-columns:
         minmax(0, 1fr)
-        minmax(0, 0.85fr)
-        minmax(0, 1.15fr)
-        minmax(0, 0.85fr);
+        minmax(0, 1fr)
+        minmax(0, 1fr)
+        5.75rem;
       gap: 5px;
     }
 
@@ -839,15 +858,13 @@ function ensureAreaSummaryStyles() {
       display: grid !important;
       grid-template-columns:
         minmax(0, 1fr)
-        minmax(0, 0.85fr)
-        minmax(0, 1.15fr)
-        minmax(0, 0.85fr);
+        minmax(0, 1fr)
+        5.75rem;
       gap: 5px !important;
       width: 100%;
     }
 
     .matching-primary-row > #reloadBtn,
-    .matching-primary-row > #undoCopyBtn,
     .matching-primary-row > #matchingBtn,
     .matching-primary-row > #matchingOffsetSelect {
       box-sizing: border-box;
@@ -864,7 +881,7 @@ function ensureAreaSummaryStyles() {
     }
 
     #searchRow {
-      align-items: stretch;
+      align-items: center;
       display: flex;
       flex-wrap: nowrap;
       gap: 4px;
@@ -880,9 +897,11 @@ function ensureAreaSummaryStyles() {
     }
 
     #unmatchedMemoBtn {
-      flex: 0 0 auto;
-      height: 36px;
-      padding: 0 6px;
+      box-sizing: border-box;
+      flex: 0 0 5.75rem;
+      width: 5.75rem;
+      height: 48px;
+      padding: 0 3px;
       margin: 0;
       white-space: nowrap;
       font-size: 12px;
@@ -1103,9 +1122,8 @@ function ensureAreaSummaryStyles() {
         font-size: 11px !important;
       }
 
-      .matching-primary-row,
       .summary-mode-nav {
-        grid-template-columns: repeat(3, minmax(0, 1fr)) 48px;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) 5.75rem;
       }
 
       .matching-primary-row > button,
@@ -1840,15 +1858,15 @@ function renderSummary() {
               </td>
 
               <td class="right">
-                ${fmt(avg)}
+                ${avg === null ? "-" : fmt(avg)}
               </td>
 
               <td class="right">
-                ${fmt(min)}
+                ${min === null ? "-" : fmt(min)}
               </td>
 
               <td class="right">
-                ${fmt(max)}
+                ${max === null ? "-" : fmt(max)}
               </td>
 
             </tr>
@@ -2387,6 +2405,10 @@ function allowLog(
 ) {
 
   if (type === "error") {
+    return true;
+  }
+
+  if (message.startsWith("[記録連携]")) {
     return true;
   }
 

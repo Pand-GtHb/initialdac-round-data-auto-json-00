@@ -466,6 +466,11 @@
   function logEvent(type, payload = {}, options = {}) {
     const db = options.db || activeLogDB;
     if (!db) {
+      if (type === "record-send") {
+        const message = "IndexedDB未初期化：記録アプリへの送信履歴を保存できません";
+        if (typeof options.onError === "function") options.onError(message);
+        else console.error(message);
+      }
       if (type === "copy" || type === "top") {
         const message = "IndexedDB未初期化：コピー記録を保存できません";
         console.error(message);
@@ -490,6 +495,21 @@
       e: type,
       ...(payload || {})
     };
+
+    if (type === "record-send") {
+      const reportError = error => {
+        const message = `送信履歴の保存失敗：${error?.message ?? "transaction aborted"}`;
+        if (typeof options.onError === "function") options.onError(message);
+        else console.error(message, error);
+      };
+      try {
+        const tx = putLog(LOG_STORE.events, record, db);
+        tx.onabort = () => reportError(tx.error);
+      } catch (error) {
+        reportError(error);
+      }
+      return;
+    }
 
     if (type === "pink-trigger") {
       putLog(LOG_STORE.events, record, db);

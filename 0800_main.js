@@ -27,8 +27,6 @@
     isCurrentView = (typeof globalThis !== "undefined" ? globalThis.isCurrentView : () => false),
     applyMatchingFilter = (typeof globalThis !== "undefined" ? globalThis.applyMatchingFilter : () => {}),
     applyFilterAndRefreshSummary = (typeof globalThis !== "undefined" ? globalThis.applyFilterAndRefreshSummary : () => {}),
-    recordUnmatchedSearchMemo = (typeof globalThis !== "undefined" ? globalThis.recordUnmatchedSearchMemo : () => {}),
-    undoLastCopiedInfo = (typeof globalThis !== "undefined" ? globalThis.undoLastCopiedInfo : () => {}),
     exportTodayViewerLogsAsJSON = (typeof globalThis !== "undefined" ? globalThis.exportTodayViewerLogsAsJSON : () => {}),
     reloadLatestDataPreferPrefetch = (typeof globalThis !== "undefined" ? globalThis.reloadLatestDataPreferPrefetch : async () => {}),
     stopProgress = (typeof globalThis !== "undefined" ? globalThis.stopProgress : () => {}),
@@ -116,9 +114,14 @@ async function bootstrap() {
       const button = document.createElement("button");
       button.id = "unmatchedMemoBtn";
       button.type = "button";
-      button.textContent = "候補外記録";
+      button.textContent = "該当データなし";
       button.title = "検索文字を未確定の対戦相手メモとして保存";
-      button.onclick = recordUnmatchedSearchMemo;
+      button.onclick = event => App.handlePlayerAction(event, searchInput.value, "", "", "memo");
+      button.oncontextmenu = event => App.showPlayerActionMenu(event, searchInput.value, "", "", "memo");
+      button.onpointerdown = event => App.startPlayerActionPress(event, searchInput.value, "", "", "memo");
+      button.onpointerup = () => App.cancelPlayerActionPress();
+      button.onpointercancel = () => App.cancelPlayerActionPress();
+      button.onpointermove = event => App.movePlayerActionPress(event);
       searchInput.insertAdjacentElement("afterend", button);
     }
 
@@ -126,22 +129,6 @@ async function bootstrap() {
       document.getElementById(
         "analysisLogBtn"
       );
-
-    const undoCopyBtn =
-      document.getElementById(
-        "undoCopyBtn"
-      );
-
-    if (undoCopyBtn) {
-      undoCopyBtn.textContent =
-        "↩️ UNDO";
-
-      undoCopyBtn.onclick = () => {
-        if (typeof undoLastCopiedInfo === "function") {
-          undoLastCopiedInfo();
-        }
-      };
-    }
 
     /* =====================================
      * Analysis Log Export
@@ -321,11 +308,9 @@ async function bootstrap() {
 
       if (
         primaryRow &&
-        reloadBtn?.parentElement === primaryRow &&
-        undoCopyBtn?.parentElement === primaryRow
+        reloadBtn?.parentElement === primaryRow
       ) {
         primaryRow.appendChild(reloadBtn);
-        primaryRow.appendChild(undoCopyBtn);
         primaryRow.appendChild(matchingBtn);
         primaryRow.appendChild(matchingOffsetSelect);
 

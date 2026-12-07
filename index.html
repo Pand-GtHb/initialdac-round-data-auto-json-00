@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
-<title>Initial D THE ARCADE Data Viewer</title>
+<title>DAC Data Viewer</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 
 <!-- ★ スマホでのキャッシュ完全禁止（最重要） -->
@@ -19,6 +19,14 @@ body {
     min-height: 100vh;
     position: relative;
 }
+.record-link-status {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.65em;
+    color: #14634c;
+    white-space: nowrap;
+}
+.record-link-status[hidden] { display: none; }
 body::before {
     content: "";
     position: fixed;
@@ -441,15 +449,35 @@ td.center { text-align:center; }
 .row3 .value {
     text-align: left;
 }
+.viewer-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    column-gap: 1em;
+}
+.viewer-overview .row3 {
+    grid-template-columns: 3.4em 0.8em minmax(0, 1fr);
+}
+.viewer-overview .row3:nth-child(even) { grid-template-columns: 3em 0.8em minmax(0, 1fr); }
+.viewer-overview .value {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.viewer-overview .time-value { white-space: nowrap; }
+.viewer-overview select { max-width: 100%; font-size: inherit; }
+@media (max-width: 430px) {
+    body #viewer-filter-panel { padding: 10px 8px; }
+    .viewer-overview { font-size: clamp(10px, 3.6vw, 14px); column-gap: 0.2em; }
+}
 </style>
 </head>
 
 <body>
 
-<h2>Initial D THE ARCADE Data Viewer</h2>
+<h2>DAC Data Viewer <small>VAA</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
 
 <div id="viewer-filter-panel">
 
+  <div class="viewer-overview">
   <!-- ★ ラウンド -->
   <div class="row3">
     <div class="label">ROUND</div>
@@ -457,6 +485,13 @@ td.center { text-align:center; }
     <div class="value">
       <span id="latestRound">読み込み中…</span>
     </div>
+  </div>
+
+  <!-- ★ 表示開始 -->
+  <div class="row3">
+    <div class="label">FROM</div>
+    <div class="colon">：</div>
+    <div class="value time-value"><span id="filterStartTime">-</span></div>
   </div>
 
   <!-- ★ 時間フィルタ -->
@@ -476,18 +511,12 @@ td.center { text-align:center; }
       </div>
     </div>
 
-  <!-- ★ 表示開始 -->
-  <div class="row3">
-    <div class="label">FROM</div>
-    <div class="colon">：</div>
-    <div class="value"><span id="filterStartTime">-</span></div>
-  </div>
-
   <!-- ★ JSON更新 -->
   <div class="row3">
     <div class="label">TO</div>
     <div class="colon">：</div>
-    <div class="value"><span id="jsonUpdateTime">-</span></div>
+    <div class="value time-value"><span id="jsonUpdateTime">-</span></div>
+  </div>
   </div>
 
   <!-- ★ 省略セクション（RUBY/PRIDEフィルタ + サブ機能） -->
@@ -526,7 +555,6 @@ td.center { text-align:center; }
 <div class="main-btn-group">
   <button id="reloadBtn" class="btn-primary">🔄 RELOAD</button>
   <button id="matchingBtn" class="btn-primary btn-matching">⚔️ MATCHING</button>
-  <button id="undoCopyBtn" class="btn-primary btn-undo">↩️ コピー取消</button>
 </div>
 
 <div id="searchRow">
@@ -582,13 +610,13 @@ td.center { text-align:center; }
 </div>
 
 <script src="0100_utils.js?cb=19"></script>
-<script src="0200_domain.js?cb=34"></script>
-<script src="0300_persistence.js?cb=26"></script>
+<script src="0200_domain.js?cb=35"></script>
+<script src="0300_persistence.js?cb=27"></script>
 <script src="0400_data.js?cb=20"></script>
-<script src="0500_matching.js?cb=39"></script>
-<script src="0600_ui.js?cb=46"></script>
-<script src="0700_app.js?cb=54"></script>
-<script src="0800_main.js?cb=34"></script>
+<script src="0500_matching.js?cb=40"></script>
+<script src="0600_ui.js?cb=49"></script>
+<script src="0700_app.js?cb=59"></script>
+<script src="0800_main.js?cb=36"></script>
 
 </body>
 </html>

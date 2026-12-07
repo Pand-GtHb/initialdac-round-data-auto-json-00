@@ -2,6 +2,129 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const M = require("../record-poc/model.js");
 
+test("Viewer snapshot includes only identifiable saved matches in the current JST game day", () => {
+  const saved = (name, date, time, card, extra = {}) => ({
+    ...record({ opponent: name, homeShop: "旧店", battleArea: "東京都", date, card,
+      opponentRank: "PRIDE", opponentStars: "500", note: "not sent", ...extra }),
+    ...(time ? { opponentConfirmedAt: time } : {})
+  });
+  const records = [
+    saved("前日", "2026-12-06", "2026-12-06T03:59:59+09:00", "A"),
+    saved("開始", "2026-12-06", "2026-12-06T04:00:00+09:00", "A"),
+    saved("別カード", "2026-12-07", "2026-12-07T01:00:00+09:00", "B"),
+    saved("時刻なし", "2026-12-07", null, "B"),
+    saved("未来", "2026-12-07", "2026-12-07T03:00:00+09:00", "A"),
+    saved("不明", "2026-12-07", null, "A", { homeShop: "" })
+  ];
+  const snapshot = M.viewerSnapshot(records, { card: "非公開カード名", myRank: "ルビー", myStars: "★★★★" },
+    { "旧店": "新店" }, Date.parse("2026-12-07T02:00:00+09:00"));
+  assert.equal(snapshot.day, "2026-12-06");
+  assert.equal(snapshot.myRankKey, "R4");
+  assert.deepEqual(Object.keys(snapshot), ["day", "myRankKey", "matches"]);
+  assert.deepEqual(snapshot.matches.map(item => item.name), ["開始", "別カード", "時刻なし"]);
+  assert.deepEqual(snapshot.matches[0], {
+    name: "開始", shop: "新店", rank: "PRIDE", rankKey: "P_C", pridePoint: "500", area: "東京都",
+    at: Date.parse("2026-12-06T04:00:00+09:00")
+  });
+  assert.equal(snapshot.matches[2].at, Date.parse("2026-12-07T00:00:00+09:00"));
+  assert.deepEqual(M.viewerSnapshot(records, { myRank: "", myStars: "" }, {},
+    Date.parse("2026-12-07T04:00:00+09:00")).matches, []);
+  assert.equal(M.viewerSnapshot([], { myRank: "PRIDE", myStars: "500" }, {},
+    Date.parse("2026-12-07T02:00:00+09:00")).myRankKey, null);
+});
+
+test("Viewer ranks follow the existing PRIDE bands", () => {
+  assert.equal(M.viewerRankKey("PRIDE", "99"), "P_A");
+  assert.equal(M.viewerRankKey("PRIDE", "100"), "P_B");
+  assert.equal(M.viewerRankKey("PRIDE", "50000"), "P_G");
+  assert.equal(M.viewerRankKey("PRIDE", "99.5"), null);
+  assert.equal(M.viewerRankKey("PRIDE", "1e3"), null);
+  assert.equal(M.viewerRankKey("ルビー", "★★★★ ★★★★"), "R8");
+  assert.equal(M.viewerRankKey("ルビー", ""), null);
+});
+
+test("Viewer snapshot identifies saved players by name and home shop together", () => {
+  const saved = (name, shop, id, status) => ({
+    ...record({ opponent: name, homeShop: shop, date: "2026-12-07" }),
+    id, status, opponentConfirmedAt: "2026-12-07T12:00:00+09:00"
+  });
+  const records = [
+    saved("同名", "店舗Ａ", "excel-datano:1", "confirmed"),
+    saved("同名", "店舗Ｂ", "app-record", "pending"),
+    saved("名前のみ", "  ", "app-no-shop", "pending"),
+    saved("  ", "店舗Ｃ", "app-no-name", "pending")
+  ];
+  const snapshot = M.viewerSnapshot(records, { myRank: "", myStars: "" }, {},
+    Date.parse("2026-12-07T13:00:00+09:00"));
+  assert.deepEqual(snapshot.matches.map(({ name, shop }) => [name, shop]),
+    [["同名", "店舗Ａ"], ["同名", "店舗Ｂ"]]);
+});
+
+test("Viewer snapshot excludes Excel-generated unknown-player placeholders", () => {
+  const placeholder = {
+    ...record({ opponent: "相手不明 (Data_No. 818)", homeShop: "所属店", battleArea: "東京都", date: "2026-12-07" }),
+    id: "excel-datano:818"
+  };
+  const named = { ...placeholder, id: "excel-datano:819" };
+  const appRecord = { ...placeholder, id: "app-record" };
+  const records = [placeholder, named, appRecord];
+  const before = structuredClone(records);
+  const snapshot = M.viewerSnapshot(records, { myRank: "", myStars: "" }, {},
+    Date.parse("2026-12-07T02:00:00+09:00"));
+  assert.deepEqual(snapshot.matches.map(item => item.name),
+    ["相手不明 (Data_No. 818)", "相手不明 (Data_No. 818)"]);
+  assert.deepEqual(records, before);
+});
+
+test("undoing an applied player restores untouched fields while preserving later edits", () => {
+  const before = { ...record({ opponent: "前の相手", homeShop: "前の店", note: "前のメモ" }),
+    opponentConfirmedAt: "2026-12-07T10:00:00+09:00" };
+  const after = structuredClone(before);
+  Object.assign(after.values, { opponent: "新しい相手", homeShop: "新しい店", note: "" });
+  after.opponentConfirmedAt = "2026-12-07T11:00:00+09:00";
+  after.opponentTimeMode = "input";
+  const current = structuredClone(after);
+  current.values.note = "反映後のメモ";
+  const result = M.undoDraftApplication(current, before, after);
+  assert.equal(result.draft.values.opponent, "前の相手");
+  assert.equal(result.draft.values.homeShop, "前の店");
+  assert.equal(result.draft.values.note, "反映後のメモ");
+  assert.equal(result.draft.opponentConfirmedAt, before.opponentConfirmedAt);
+  assert.equal(result.draft.opponentTimeMode, undefined);
+  assert.equal(current.values.opponent, "新しい相手");
+  const editedAndReverted = M.undoDraftApplication(after, before, after, ["note"]);
+  assert.equal(editedAndReverted.draft.values.note, "");
+});
+
+test("undo preserves a subsequently edited identity and its time metadata", () => {
+  const before = record({ opponent: "前の相手", homeShop: "前の店", normalizedName: "前" });
+  const after = structuredClone(before);
+  Object.assign(after.values, { opponent: "新しい相手", homeShop: "新しい店", normalizedName: "新" });
+  after.opponentConfirmedAt = "2026-12-07T11:00:00+09:00";
+  const current = structuredClone(after);
+  Object.assign(current.values, { opponent: "手入力", normalizedName: "手入力" });
+  const result = M.undoDraftApplication(current, before, after);
+  assert.equal(result.draft.values.opponent, "手入力");
+  assert.equal(result.draft.values.normalizedName, "手入力");
+  assert.equal(result.draft.opponentConfirmedAt, after.opponentConfirmedAt);
+  assert.throws(() => M.undoDraftApplication({ ...current, id: "another" }, before, after), /下書き/);
+});
+
+test("Viewer snapshot does not substitute edit times for missing or mismatched match times", () => {
+  const original = {
+    ...record({ opponent: "相手", homeShop: "所属店", date: "2026-12-07", battleArea: "大阪府" }),
+    opponentConfirmedAt: "2026-12-06T23:59:00+09:00",
+    updatedAt: "2026-12-07T02:30:00+09:00"
+  };
+  const snapshot = M.viewerSnapshot([original], { myRank: "ルビー", myStars: "★" }, {},
+    Date.parse("2026-12-07T03:00:00+09:00"));
+  assert.equal(snapshot.matches.length, 1);
+  assert.equal(snapshot.matches[0].at, Date.parse("2026-12-07T00:00:00+09:00"));
+  assert.equal(snapshot.matches[0].area, "大阪府");
+  assert.deepEqual(Object.keys(snapshot.matches[0]),
+    ["name", "shop", "rank", "rankKey", "pridePoint", "area", "at"]);
+});
+
 test("win rates round to integers and count all historical matches without mutating records", () => {
   const records = [record({ win: "1" }), record({ win: "1" }), record({ win: "" })];
   const original = structuredClone(records);
