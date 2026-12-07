@@ -7,12 +7,12 @@
   <title>DAC Data Recorder</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=155">
+  <link rel="stylesheet" href="./style.css?v=168">
   <script defer src="./catalog.js?v=149"></script>
-  <script defer src="./model.js?v=153"></script>
+  <script defer src="./model.js?v=161"></script>
   <script defer src="./storage.js?v=117"></script>
-  <script defer src="./maintenance.js?v=155"></script>
-  <script defer src="./app.js?v=155"></script>
+  <script defer src="./maintenance.js?v=168"></script>
+  <script defer src="./app.js?v=168"></script>
 </head>
 <body>
 <header><div class="header-row"><h1>DAC Data Recorder <small><span id="appVersion"></span></small></h1>
@@ -85,7 +85,6 @@
           <div class="section-content">
             <p id="pasteInfo" class="hint" role="status"></p>
             <div id="primaryFields" class="grid"></div>
-            <details id="affiliationFields" class="full-width" data-details-key="affiliation"><summary>所属情報</summary><div id="extraFields" class="grid"></div></details>
             <details id="courseHistory" class="full-width" data-details-key="course-history"><summary>過去の対戦実績</summary><div id="history"></div></details>
             <button type="submit" id="saveEntry" class="primary save-entry" aria-live="polite">この対戦を保存</button>
             <p id="saveReminder" class="save-reminder" role="status" hidden>対戦はまだ確定していません。入力後に「この対戦を保存」を押してください。</p>
@@ -100,11 +99,6 @@
         </section>
       </fieldset>
     </form>
-    <dialog id="battleAreaPicker" aria-labelledby="battleAreaPickerTitle">
-      <h2 id="battleAreaPickerTitle" tabindex="-1">対戦店舗エリア</h2>
-      <div id="battleAreaOptions"></div>
-      <button type="button" id="battleAreaCancel">キャンセル</button>
-    </dialog>
   </section>
   <section id="summary" hidden>
     <section data-subpanel="cards">
@@ -138,10 +132,7 @@
     </section>
     <dialog id="recordEditor" aria-labelledby="recordEditorTitle">
       <form id="recordEditorForm">
-        <h2 id="recordEditorTitle">保存済み対戦の修正</h2>
-        <p class="editor-notice">保存済み記録の修正画面です。新しい対戦の入力欄ではありません。</p>
-        <p id="recordEditorNumber" class="hint"></p>
-        <p class="hint">修正はこの端末の記録だけに反映されます。Excelに転記済みの場合はExcel側も修正してください。仮No.と元の対戦時刻は変わりません。日付やカードを変えても、ラウンドやランクは自動で変更されません。</p>
+        <h2 id="recordEditorTitle">保存済み対戦の修正 <button type="button" class="help-button" data-help="recordEditorHelp" aria-label="保存済み対戦の修正のヘルプ">？</button></h2>
         <p id="recordEditorError" role="alert" hidden></p>
         <fieldset id="recordEditorFields">
           <div id="recordEditorInputs"></div>
@@ -288,6 +279,7 @@
 <template id="quickCsvHelp"><p>Excel未反映の保存済み記録を全件出力します。入力途中は含みません。再出力時はX列の仮No.で二重転記を確認してください。</p></template>
 <template id="summaryHelp"><p>この端末に保存された正式記録とアプリ入力記録を集計します。未保存の下書きと履歴の保持範囲外は含みません。カード合計の下に自ランク・★／PRIDE別の内訳を最新対戦日時順で表示します。時刻不明の記録は日付までで比較します。</p><p>コース別はシーズン・ラウンド・分類・コース・カードの順で展開します。分類には05_ラウンド設定のコース属性を使い、分類とコースはマスター順です。分類情報がない過去のコースは「分類未設定」に含めます。</p><p>勝率は40%以下が黄、60%が青、90%以上が紫で、中間はグラデーションです。対戦数0やExcel基準なしは着色しません。入力欄の全体・コース戦績も同じ色の基準で着色します。</p></template>
 <template id="historyHelp"><p>正式・仮登録を含む対戦一覧を50件ずつ表示します。表の日付・自カード・相手からも絞り込めます。</p><p>「登録No.」列には仮No.または正式Data_No.を表示し、仮登録は茶色です。アプリで保存した記録は修正できますが、Excel由来の正式記録は修正できません。</p></template>
+<template id="recordEditorHelp"><p>修正はこの端末の記録だけに反映されます。Excelに転記済みの場合はExcel側も修正してください。仮No.と元の対戦時刻は変わりません。</p><p>日付やカードを変えても、ラウンドやランクは自動で変更されません。未入力の選択権・夜・ランダム・勝敗は、操作しなければ未入力のままです。</p></template>
 <template id="teamHelp"><p>正式・アプリの保存済み対戦をチーム名とチーム所属店舗の組で集計し、最新対戦日時順に表示します。勝率はこの端末の保存済み記録の範囲です。対戦したメンバは展開して確認できます。同じ名前でも所属店が異なる相手は区別します。</p></template>
 <template id="masterHelp">
   <p>項目と同じ番号のJSONを選んでください。1つずつでも、まとめてでも追加できます。ファイル追加ではチェックを変更しません。チェックした種類だけを反映します。チェックを外した種類のファイルは「内容確認」で外し、件数表示も消します。「選択解除」は追加済みファイルと確認結果をすべて外しますが、保存済みマスターは変更しません。同じ種類を追加した場合は、確認して追加済みファイルと入れ替えます。従来名のファイルも内容から判定します。</p>

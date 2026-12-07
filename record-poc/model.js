@@ -45,14 +45,16 @@
   function opponentNameFilter(name) {
     return name ? record => record.values.opponent === name : () => true;
   }
-  function recordHistoryPage(records, input, requestedPage, opponent = "", card = "", date = "") {
+  function recordHistoryPage(records, input, requestedPage, opponent = "", card = "", date = "", opponentQuery = "") {
     const pageSize = 50;
     const query = normalizeSearch(input);
     const searchRows = query || date ? records.filter(record => (!date || record.values.date === date) &&
       (!query || recordSearchParts(record).join(" ").includes(query))) : records;
     const opponentRows = opponent ? searchRows.filter(opponentNameFilter(opponent)) : searchRows;
-    const matching = card ? opponentRows.filter(record => record.values.card === card) : opponentRows;
-    const visible = opponent && !matching.length ? searchRows : matching;
+    const nameQuery = searchText(opponentQuery);
+    const nameRows = nameQuery ? opponentRows.filter(record => searchText(record.values.opponent).includes(nameQuery)) : opponentRows;
+    const matching = card ? nameRows.filter(record => record.values.card === card) : nameRows;
+    const visible = opponent && !matching.length && !nameQuery ? searchRows : matching;
     if (visible !== matching) requestedPage = 0;
     const total = visible.length;
     const lastPage = Math.max(0, Math.ceil(total / pageSize) - 1);

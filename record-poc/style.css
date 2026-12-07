@@ -79,9 +79,9 @@ label, .player-search-row { display: grid; grid-template-columns: minmax(0, 5.5r
 .field-controls { display: block; min-width: 0; }
 .date-control { display: flex; align-items: stretch; min-width: 0; }
 .date-control > input:first-child { flex: 1; width: 0; border-radius: 8px 0 0 8px; }
-.session-fields #dateCalendar { flex: 0 0 30px; width: 30px; padding: 3px; border-left: 0; border-radius: 0 8px 8px 0; color: transparent; position: relative; }
-#dateCalendar::-webkit-datetime-edit { display: none; }
-#dateCalendar::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; margin: 0; cursor: pointer; background-position: center; }
+.session-fields .date-calendar { flex: 0 0 30px; width: 30px; padding: 3px; border-left: 0; border-radius: 0 8px 8px 0; color: transparent; position: relative; }
+.date-calendar::-webkit-datetime-edit { display: none; }
+.date-calendar::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: auto; height: auto; margin: 0; cursor: pointer; background-position: center; }
 .rank-stars-control { display: grid; grid-template-columns: 28px minmax(0, 1fr) 28px; align-items: stretch; gap: 3px; }
 .rank-stars-control > button { margin: 0; padding: 2px; min-height: 36px; font-size: .8rem; }
 .rank-stars-control > textarea { min-width: 0; padding-inline: 2px; }
@@ -119,8 +119,8 @@ fieldset { padding: 0; border: 0; min-width: 0; }
 }
 #cardTeamField .field-caption { padding-top: 0; }
 .session-fields .field-caption { white-space: nowrap; }
-#primaryFields > [data-field="car"], #primaryFields > [data-field="opponentCar"] { grid-column: 1 / -1; }
-#primaryFields > [data-field="car"] > label, #primaryFields > [data-field="opponentCar"] > label {
+:is(#primaryFields, #recordEditorBattle) > [data-field="car"], :is(#primaryFields, #recordEditorBattle) > [data-field="opponentCar"] { grid-column: 1 / -1; }
+:is(#primaryFields, #recordEditorBattle) > [data-field="car"] > label, :is(#primaryFields, #recordEditorBattle) > [data-field="opponentCar"] > label {
   grid-template-columns: 4.5rem minmax(0, 1fr);
 }
 .player-search-row, #primaryFields > [data-field="nameNote"] > label { grid-template-columns: minmax(0, 4.5rem) minmax(0, 1fr); }
@@ -132,13 +132,12 @@ fieldset { padding: 0; border: 0; min-width: 0; }
   .grid > div:not(.full-width) > label.two-line-caption > .field-caption { white-space: pre-line; }
   .session-fields input, .session-fields select { padding: 5px 3px; font-size: .8rem; }
   #cardFields .star-input { font-size: .75rem; }
-  #roundFields .date-control > input:first-child { font-size: .75rem; }
+  :is(#roundFields, .editor-session-fields) .date-control > input:first-child { font-size: .75rem; }
   .session-fields { column-gap: 4px; }
   .session-fields label { grid-template-columns: minmax(0, 3rem) minmax(0, 1fr); }
   .session-fields .field-caption { font-size: .75rem; }
-  .session-fields #dateCalendar { flex-basis: 20px; width: 20px; padding: 0; }
+  .session-fields .date-calendar { flex-basis: 20px; width: 20px; padding: 0; }
   #primaryFields > [data-field="nameNote"] > label { grid-template-columns: auto minmax(0, 1fr); }
-  details#affiliationFields > #extraFields { margin-left: .5rem; }
 }
 @media (max-width: 520px) {
   .header-card-row { flex-wrap: wrap; }
@@ -158,7 +157,6 @@ fieldset { padding: 0; border: 0; min-width: 0; }
 }
 @media (min-width: 760px) {
   .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #extraFields { grid-template-columns: minmax(0, 13.5rem) minmax(0, 1fr); }
 }
 @media (max-width: 360px) {
   label, .player-search-row { grid-template-columns: minmax(0, 4.5rem) minmax(0, 1fr); }
@@ -234,20 +232,14 @@ fieldset { padding: 0; border: 0; min-width: 0; }
 #error { background: #fff1ef; color: #9c2013; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 #status { display: block; margin-top: 8px; }
 summary { padding: 7px 0; cursor: pointer; }
-#affiliationFields > summary, #courseHistory > summary { list-style: none; }
-#affiliationFields > summary::-webkit-details-marker, #courseHistory > summary::-webkit-details-marker { display: none; }
-#affiliationFields > summary::before, #courseHistory > summary::before {
+#courseHistory > summary { list-style: none; }
+#courseHistory > summary::-webkit-details-marker { display: none; }
+#courseHistory > summary::before {
   content: "\25b6"; display: inline-block; width: 1rem; font-size: .75em;
 }
-#affiliationFields[open] > summary::before, #courseHistory[open] > summary::before { content: "\25bc"; }
+#courseHistory[open] > summary::before { content: "\25bc"; }
 #courseHistory > summary { margin-left: calc(4.25rem + 3px); }
 #courseHistory > #history { margin-left: 0; }
-#affiliationFields > summary { margin-left: calc(5.5rem + 8px); }
-details#affiliationFields > #extraFields { margin-left: calc(5.5rem + 8px + 1rem); }
-@media (max-width: 360px) {
-  #affiliationFields > summary { margin-left: calc(4.5rem + 8px); }
-  details#affiliationFields > #extraFields { margin-left: calc(4.5rem + 8px + 1rem); }
-}
 details > :not(summary) { margin-left: 1rem; }
 details > details { padding-left: .5rem; border-left: 2px solid #d5e2dc; }
 .settings-table { border-collapse: collapse; width: 100%; table-layout: fixed; margin: 10px 0; font-size: .9rem; }
@@ -262,19 +254,27 @@ details > details { padding-left: .5rem; border-left: 2px solid #d5e2dc; }
 .records-table th { background: #e5eeea; white-space: nowrap; text-align: center; vertical-align: middle; }
 .records-table .opponent-column-filter { display: block; width: 7rem; margin: 3px auto 0; padding-inline: 3px; }
 .records-table .history-date-filter { width: 9rem; }
+.history-opponent-combobox { display: grid; grid-template-columns: minmax(0, 1fr) 2rem; width: 9rem; margin: 3px auto 0; }
+.records-table .history-opponent-combobox .opponent-column-filter { width: 100%; margin: 0; border-radius: 8px 0 0 8px; }
+.history-opponent-combobox > button { margin: 0; padding: 2px; border-left: 0; border-radius: 0 8px 8px 0; }
+.history-opponent-options { grid-column: 1 / -1; max-height: 12rem; overflow-y: auto; background: var(--sheet-background); border: 1px solid #879d94; }
+.history-opponent-options button { display: block; width: 100%; margin: 0; border: 0; border-radius: 0; text-align: left; overflow-wrap: anywhere; }
+.history-opponent-options button:focus-visible { background: #e5efff; }
 #recordEditor { --editor-background: #fff5e6; width: min(44rem, calc(100% - 24px)); max-height: 90dvh; border: 3px solid #a36a17; border-radius: 8px; background: var(--editor-background); color: inherit; }
 #recordEditorTitle { border-color: #a36a17; }
-.editor-notice { border-left: 4px solid #a36a17; padding: 8px; font-weight: 700; }
 #recordEditor::backdrop { background: #0008; }
-#recordEditorInputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
-#recordEditorInputs label { display: block; min-width: 0; font-size: .9rem; padding: 5px; border-radius: 5px; background: #fff9ef; }
-#recordEditorInputs .editor-context { background: #f1eadc; }
-#recordEditorInputs .editor-affiliation { background: #ecefe3; }
-#recordEditorInputs label > span { display: block; }
-#recordEditorInputs label > input, #recordEditorInputs label > select, #recordEditorInputs label > textarea { width: 100%; }
-#recordEditorInputs label > select + input { margin-top: 4px; }
+.editor-session-fields { margin-bottom: .5rem; }
+.editor-session-fields > div { min-width: 0; }
+.editor-session-fields label { display: flex; align-items: center; }
+.editor-session-fields .field-caption { padding-top: 0; }
+.editor-session-fields .field-controls { flex: 1; }
+.editor-clear-flag { display: block; width: 100%; min-height: 28px; margin: 0 0 4px; padding: 2px; font-size: .75rem; overflow-wrap: anywhere; }
 .record-editor-actions { position: sticky; bottom: 0; display: flex; gap: 8px; padding-top: 8px; background: var(--editor-background); }
-@media (max-width: 520px) { #recordEditorInputs { grid-template-columns: 1fr; } }
+@media (max-width: 520px) {
+  .editor-session-fields:first-child { grid-template-columns: minmax(0, 1.7fr) minmax(0, .8fr) minmax(0, .8fr); }
+  .editor-session-fields label { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .editor-session-fields .rank-stars-control { grid-template-columns: 20px minmax(0, 1fr) 20px; gap: 2px; }
+}
 .records-table td { min-width: 5rem; max-width: 16rem; white-space: pre-line; overflow-wrap: anywhere; }
 .records-table .record-rank-cell { white-space: pre; }
 .records-table .history-rate { display: block; width: max-content; max-width: 100%; margin-top: .3em; white-space: nowrap; }
@@ -298,9 +298,12 @@ details > details { padding-left: .5rem; border-left: 2px solid #d5e2dc; }
 #historyPages button { min-width: 64px; margin: 0; }
 #historyPageNumber { text-align: center; font-variant-numeric: tabular-nums; }
 .course-block { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 8px; align-items: start; border-radius: 8px; }
-#primaryFields { border-radius: 8px; grid-template-columns: minmax(0, 1fr); }
+:is(#primaryFields, #recordEditorBattle) { border-radius: 8px; grid-template-columns: minmax(0, 1fr); }
 .battle-row { display: grid; grid-template-columns: minmax(0, min(55%, 13.5rem)) minmax(0, 1fr); gap: 0 8px; }
 .battle-row-team { grid-template-columns: minmax(0, min(60%, 20.5rem)) minmax(0, 1fr); }
+@media (max-width: 520px) {
+  .battle-row-affiliation, .battle-row-rank, .battle-row-shop { grid-template-columns: minmax(0, 1fr); }
+}
 .battle-row > div { min-width: 0; }
 .battle-row > div > label, .battle-row > div > .player-search-row {
   grid-template-columns: minmax(0, 4.25rem) minmax(0, 1fr); gap: 3px;
@@ -311,15 +314,16 @@ details > details { padding-left: .5rem; border-left: 2px solid #d5e2dc; }
 .battle-row [data-field="nameNote"] > label { grid-template-columns: auto minmax(0, 1fr); }
 .battle-row .field-caption { white-space: nowrap; }
 .battle-row .two-line-caption .field-caption { white-space: pre-line; }
-#primaryFields > div:not(.full-width) > label,
-#primaryFields > div:not(.full-width) > .player-search-row,
-#primaryFields > div.full-width > label,
-#primaryFields .course-field {
+:is(#primaryFields, #recordEditorBattle) > div:not(.full-width) > label,
+:is(#primaryFields, #recordEditorBattle) > div:not(.full-width) > .player-search-row,
+:is(#primaryFields, #recordEditorBattle) > div.full-width > label,
+:is(#primaryFields, #recordEditorBattle) .course-field,
+#recordEditorBattle .course-block > [data-field="course"] > label {
   grid-template-columns: minmax(0, 4.25rem) minmax(0, 1fr);
   gap: 3px;
 }
 @media (max-width: 759px) {
-  #primaryFields .field-caption { font-size: .8rem; }
+  :is(#primaryFields, #recordEditorBattle) .field-caption { font-size: .8rem; }
   #primaryFields > [data-field="nameNote"] .field-caption { font-size: .75rem; }
 }
 #primaryFields.current-win { background: #d3e6ff; }
@@ -327,23 +331,28 @@ details > details { padding-left: .5rem; border-left: 2px solid #d5e2dc; }
 .course-heading { min-width: 0; }
 .course-heading > .field-caption { display: block; font-weight: 600; }
 .checkbox-row.course-conditions { display: flex; flex-wrap: nowrap; gap: 6px; }
+.course-conditions > div { flex: 0 1 6.875rem; min-width: 0; }
 .course-conditions .checkbox-field { display: block; position: relative; margin: 4px 0; }
 .course-conditions .checkbox-field input[type="checkbox"] {
   position: absolute; z-index: 1; left: 7px; top: 50%; transform: translateY(-50%);
   width: 16px; height: 16px; min-height: 16px; margin: 0; accent-color: #14634c;
 }
-#primaryFields .course-conditions .field-caption {
-  display: flex; align-items: center; justify-content: center; min-height: 44px;
+:is(#primaryFields, #recordEditorBattle) .course-conditions .field-caption {
+  display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 44px;
   padding: 4px 6px 4px 26px; border: 1px solid #879d94; border-radius: 8px;
   background: white; color: #174e3d; font-size: .8rem; white-space: nowrap;
 }
-#primaryFields .course-conditions input:checked + .field-caption { background: #14634c; color: white; border-color: #14634c; }
+:is(#primaryFields, #recordEditorBattle) .course-conditions input:checked + .field-caption { background: #14634c; color: white; border-color: #14634c; }
 .course-conditions .checkbox-field input[type="checkbox"]:checked { accent-color: white; }
 .course-conditions input:focus-visible + .field-caption { outline: 3px solid #e08b00; outline-offset: 2px; }
+.condition-icon { font-size: 1rem; line-height: 1; }
 .course-block { grid-template-columns: minmax(0, min(55%, 13.5rem)) minmax(0, 1fr); }
+@media (max-width: 650px) {
+  :is(#primaryFields, #recordEditorBattle) .course-conditions .field-caption { flex-direction: column; gap: 2px; min-height: 56px; line-height: 1.2; }
+}
 @media (max-width: 520px) {
   .course-block { grid-template-columns: minmax(0, 1fr); }
-  .course-conditions > div { flex: 1; min-width: 0; }
+  .course-conditions > div { flex: 1; }
 }
 .course-block > [data-field="course"] { min-width: 0; }
 #opponentResult { grid-column: 1 / -1; margin: 0 0 0 calc(4.25rem + 3px); font-size: 1rem; white-space: pre-line; overflow-wrap: anywhere; }
@@ -369,11 +378,6 @@ details > details { padding-left: .5rem; border-left: 2px solid #d5e2dc; }
 .entry-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #newEntry { color: #a71919; }
 #quickCsv { margin-left: auto; min-width: 9rem; }
-#battleAreaButton { width: 100%; margin: 0; overflow-wrap: anywhere; }
-#battleAreaPicker { width: min(25rem, calc(100% - 24px)); max-height: 85dvh; border: 1px solid #879d94; border-radius: 8px; background: var(--sheet-background); color: inherit; }
-#battleAreaPicker::backdrop { background: #0008; }
-#battleAreaOptions { max-height: 55dvh; overflow-y: auto; }
-#battleAreaOptions button { display: block; width: 100%; text-align: left; }
 .summary-current { margin-bottom: 1rem; }
 .summary-current > p { margin: .4em 0; }
 .summary-total { padding: 5px; border-radius: 3px; }
@@ -421,8 +425,8 @@ details > details { padding-left: .5rem; border-left: 2px solid #d5e2dc; }
 [data-theme="dark"] .save-entry.unsaved { background: #a71919; color: white; }
 [data-theme="dark"] .save-reminder, [data-theme="dark"] .danger { color: #ffada6; }
 [data-theme="dark"] .win-toggle[aria-pressed="true"] { background: #235ac4; color: white; }
-[data-theme="dark"] #primaryFields .course-conditions .field-caption { background: #20332d; color: #f2faf6; border-color: #9ab4a8; }
-[data-theme="dark"] #primaryFields .course-conditions input:checked + .field-caption { background: #f2faf6; color: #20332d; border-color: #f2faf6; }
+[data-theme="dark"] :is(#primaryFields, #recordEditorBattle) .course-conditions .field-caption { background: #20332d; color: #f2faf6; border-color: #9ab4a8; }
+[data-theme="dark"] :is(#primaryFields, #recordEditorBattle) .course-conditions input:checked + .field-caption { background: #f2faf6; color: #20332d; border-color: #f2faf6; }
 [data-theme="dark"] .course-conditions .checkbox-field input[type="checkbox"]:checked { accent-color: #14634c; }
 [data-theme="dark"] #field-opponentRank[data-rank="サファイア"] { background: #4A7DD5; }
 [data-theme="dark"] #field-opponentRank[data-rank="ルビー"] { background: #e73562; }
@@ -440,6 +444,3 @@ details > details { padding-left: .5rem; border-left: 2px solid #d5e2dc; }
 .top-navigation .subtabs button[aria-pressed="true"] { border-bottom-color: var(--sheet-background); }
 [data-theme="dark"] .suggestions button:focus { background: #37594d; }
 [data-theme="dark"] #recordEditor { --editor-background: #342c20; }
-[data-theme="dark"] #recordEditorInputs label { background: #403629; }
-[data-theme="dark"] #recordEditorInputs .editor-context { background: #51412d; }
-[data-theme="dark"] #recordEditorInputs .editor-affiliation { background: #343e2d; }

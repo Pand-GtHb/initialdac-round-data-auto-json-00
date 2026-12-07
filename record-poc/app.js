@@ -13,6 +13,10 @@
   let historyPage = 0;
   const historyDateFilter = document.createElement("select");
   const historyOpponentFilter = document.createElement("select");
+  const historyOpponentSearch = document.createElement("input");
+  const historyOpponentControls = document.createElement("div");
+  const historyOpponentToggle = document.createElement("button");
+  const historyOpponentOptions = document.createElement("div");
   const historyCardFilter = document.createElement("select");
   const detailsOpen = new Map();
   const sectionTabs = {
@@ -42,7 +46,7 @@
   const dailyMasters = ["STORE_Master", "TEAM_Master", "CARD_Master", "OPPONENT_Master"];
   let opponentManufacturer = "";
   let queue = Promise.resolve();
-  const primary = new Set(["opponent", "nameNote", "opponentRank", "opponentStars", "copiedRate",
+  const primary = new Set(["opponent", "nameNote", "homeArea", "homeShop", "opponentRank", "opponentStars", "copiedRate",
     "battleArea", "battleShop", "team", "teamShop", "course", "night", "choice", "random",
     "car", "opponentCar", "win", "behavior", "note"]);
   const roundFields = ["date", "season", "round"];
@@ -54,6 +58,7 @@
     battleShop: "対戦店舗", homeArea: "所属店舗\nエリア", car: "自車種", opponentCar: "相手車種",
     opponentRank: "相手ランク", opponentStars: "★・PRIDE", copiedRate: "勝率", choice: "選択権", win: "勝" };
   const checkboxes = ["night", "random", "choice"];
+  const conditionIcons = { choice: "☝️", night: "🌙", random: "🔀" };
   const lists = { card: "cards", season: "seasons", course: "courses", car: "cars", opponentCar: "cars", team: "teams", teamShop: "teamShops", round: "rounds" };
   const dropdowns = ["season", "round", "card", "myRank", "opponentRank", "battleShop", "homeShop", "teamShop", "course", "car", "opponentCar", "behavior"];
   const noTeam = "（チーム無所属）";
@@ -289,7 +294,14 @@
     observers.push(observer);
     return resize;
   }
-  function setupRankStars(input, key) {
+  function addConditionIcon(caption, key) {
+    const icon = document.createElement("span");
+    icon.className = "condition-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = conditionIcons[key];
+    caption.prepend(icon);
+  }
+  function setupRankStars(input, key, onAdjust, onError = report) {
     const wrapper = document.createElement("span");
     wrapper.className = "rank-stars-control";
     input.replaceWith(wrapper);
@@ -300,14 +312,8 @@
       button.setAttribute("aria-label", `${key === "myStars" ? "自分" : "相手"}の★・PRIDEを${direction < 0 ? "減らす" : "増やす"}`);
       button.addEventListener("click", () => {
         try {
-          const previous = state.draft.values;
-          state.draft.values = M.adjustRankStars(previous, key, direction);
-          updateContext(key, previous.myRank, previous.myStars);
-          renderRankStars();
-          renderDropdown(key === "myStars" ? "myRank" : "opponentRank");
-          autosave();
-          renderHistory();
-        } catch (error) { report(error); }
+          onAdjust(direction);
+        } catch (error) { onError(error); }
       });
       return button;
     });
@@ -322,6 +328,42 @@
       input.setCustomValidity(M.rankStarsError(state.draft.values[key === "myStars" ? "myRank" : "opponentRank"], state.draft.values[key]));
       input.dispatchEvent(new Event("rank-stars-render"));
     }
+  }
+  function setupDateValidation(input) {
+    input.placeholder = "YYYY-MM-DD";
+    input.pattern = "\\d{4}-\\d{2}-\\d{2}";
+    input.title = "YYYY-MM-DD形式で入力してください";
+    input.addEventListener("input", () => {
+      const value = input.value;
+      const date = new Date(`${value}T00:00:00Z`);
+      input.setCustomValidity(!value || (/^\d{4}-\d{2}-\d{2}$/.test(value) &&
+        !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value)
+        ? "" : "実在する日付をYYYY-MM-DD形式で入力してください。");
+    });
+  }
+  function attachDateCalendar(input, id, onError = report) {
+    const container = document.createElement("span");
+    container.className = "date-control";
+    const calendar = document.createElement("input");
+    calendar.id = id;
+    calendar.className = "date-calendar";
+    calendar.type = "date";
+    calendar.value = input.validity.valid ? input.value : "";
+    calendar.setAttribute("aria-label", "日付をカレンダーから選択");
+    calendar.title = "カレンダーから選択";
+    calendar.addEventListener("click", () => {
+      calendar.value = input.validity.valid ? input.value : "";
+      if (typeof calendar.showPicker === "function") {
+        try { calendar.showPicker(); } catch (error) { onError(error); }
+      }
+    });
+    calendar.addEventListener("change", () => {
+      input.value = calendar.value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    input.addEventListener("input", () => { calendar.value = input.validity.valid ? input.value : ""; });
+    input.replaceWith(container);
+    container.append(input, calendar);
   }
   function buildFields() {
     const orderedFields = [
@@ -362,18 +404,7 @@
       } else {
         if (!stars) input.type = checkbox ? "checkbox" : "text";
         if (checkbox) label.className = "checkbox-field";
-        if (key === "date") {
-          input.placeholder = "YYYY-MM-DD";
-          input.pattern = "\\d{4}-\\d{2}-\\d{2}";
-          input.title = "YYYY-MM-DD形式で入力してください";
-          input.addEventListener("input", () => {
-            const value = input.value;
-            const date = new Date(`${value}T00:00:00Z`);
-            input.setCustomValidity(!value || (/^\d{4}-\d{2}-\d{2}$/.test(value) &&
-              !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value)
-              ? "" : "実在する日付をYYYY-MM-DD形式で入力してください。");
-          });
-        }
+        if (key === "date") setupDateValidation(input);
         if (lists[key] && key !== "team") input.setAttribute("list", `list-${lists[key]}`);
       }
       if (stars) {
@@ -383,6 +414,7 @@
       input.addEventListener("input", () => {
         const previousRank = state.draft.values.myRank;
         const previousStars = state.draft.values.myStars;
+        const previousValue = state.draft.values[key];
         if (key === "card" && !input.disabled && !$("saveCardSlots").disabled &&
             (input.value !== state.draft.values.card || input.selectedOptions[0]?.dataset.manual === "true") &&
             !confirm("未保存のスロット変更を破棄してカードを切り替えますか？")) {
@@ -407,7 +439,7 @@
           state.draft.values.normalizedName = M.normalizeName(input.value);
           state.draft = M.startOpponentTime(state.draft, state.draft.values, state.settings.shopAliases);
         }
-        if (key === "battleArea" || key === "homeArea") {
+        if (key === "homeArea" || (key === "battleArea" && value !== previousValue)) {
           const shopField = key === "battleArea" ? "battleShop" : "homeShop";
           state.draft.values[shopField] = "";
           $(`field-${shopField}`).value = "";
@@ -437,28 +469,7 @@
         input.replaceWith(row);
         row.append(manufacturer, input);
       }
-      if (key === "date") {
-        const container = document.createElement("span");
-        container.className = "date-control";
-        const calendar = document.createElement("input");
-        calendar.id = "dateCalendar";
-        calendar.type = "date";
-        calendar.setAttribute("aria-label", "日付をカレンダーから選択");
-        calendar.title = "カレンダーから選択";
-        calendar.addEventListener("click", () => {
-          calendar.value = input.validity.valid ? input.value : "";
-          if (typeof calendar.showPicker === "function") {
-            try { calendar.showPicker(); } catch (error) { report(error); }
-          }
-        });
-        calendar.addEventListener("change", () => {
-          input.value = calendar.value;
-          input.dispatchEvent(new Event("input", { bubbles: true }));
-        });
-        input.addEventListener("input", () => { calendar.value = input.validity.valid ? input.value : ""; });
-        input.replaceWith(container);
-        container.append(input, calendar);
-      }
+      if (key === "date") attachDateCalendar(input, "dateCalendar");
       if (dropdowns.includes(key)) {
         const manual = document.createElement("input");
         manual.id = `manual-${key}`;
@@ -491,7 +502,15 @@
         input.setAttribute("aria-describedby", "courseResult");
         label.append(result);
       }
-      if (stars) setupRankStars(input, key);
+      if (stars) setupRankStars(input, key, direction => {
+        const previous = state.draft.values;
+        state.draft.values = M.adjustRankStars(previous, key, direction);
+        updateContext(key, previous.myRank, previous.myStars);
+        renderRankStars();
+        renderDropdown(key === "myStars" ? "myRank" : "opponentRank");
+        autosave();
+        renderHistory();
+      });
       const fieldContainer = document.createElement("div");
       fieldContainer.dataset.field = key;
       if (key === "note") fieldContainer.className = "full-width";
@@ -520,14 +539,14 @@
       } else if (key === "win") fieldContainer.append(input);
       else fieldContainer.append(label);
       $(roundFields.includes(key) ? "roundFields" : sessionFields.includes(key) ? "cardFields"
-        : primary.has(key) ? "primaryFields" : "extraFields").append(fieldContainer);
+        : "primaryFields").append(fieldContainer);
       if (key === "nameNote") {
         const result = document.createElement("p");
         result.id = "opponentResult";
         result.className = "hint";
         result.setAttribute("role", "status");
         $("field-opponent").setAttribute("aria-describedby", result.id);
-        $("primaryFields").append(result, $("affiliationFields"));
+        $("primaryFields").append(result);
       }
       if (key === "opponent" || key === "team") {
         const container = document.createElement("div");
@@ -631,7 +650,6 @@
         const before = structuredClone(state);
         if (isPlayer) {
           const values = M.applyPlayerCandidate(state.draft.values, candidate);
-          if (!confirmDraftReplacement(state.draft.values, values)) return;
           state.draft = M.startOpponentTime(state.draft, values, state.settings.shopAliases);
           state.playerSearch = "";
         } else {
@@ -1019,7 +1037,6 @@
         ...state.records.flatMap(record => [record.values.battleArea, record.values.homeArea]), value])].filter(Boolean);
       input.replaceChildren(new Option("未入力", ""), ...areas.map(area => new Option(area, area)));
       input.value = value;
-      if (key === "battleArea") $("battleAreaButton").textContent = value || "未入力";
     }
   }
   function renderDraft() {
@@ -1072,8 +1089,13 @@
     editorObservers.splice(0).forEach(observer => observer.disconnect());
   });
   function editorValues() {
+    const original = state.records.find(record => record.id === editingRecordId);
     return Object.fromEntries([...editorControls].map(([key, control]) => {
-      const value = control.manual && control.input.selectedOptions[0]?.dataset.manual ? control.manual.value : control.input.value;
+      const value = control.toggle ? control.input.dataset.value
+        : control.manual && control.input.selectedOptions[0]?.dataset.manual ? control.manual.value : control.input.value;
+      if (original && ["myStars", "opponentStars"].includes(key) && value === C.formatStars(original.values[key])) {
+        return [key, original.values[key]];
+      }
       return [key, value];
     }));
   }
@@ -1083,25 +1105,41 @@
     editorObservers.splice(0).forEach(observer => observer.disconnect());
     editorControls.clear();
     $("recordEditorError").hidden = true;
-    $("recordEditorNumber").textContent = `仮No.：${record.temporaryNo || "なし"}（変更されません）`;
     const container = $("recordEditorInputs");
     container.replaceChildren();
+    const round = document.createElement("div");
+    const card = document.createElement("div");
+    round.className = card.className = "session-fields editor-session-fields";
+    const battle = document.createElement("div");
+    battle.id = "recordEditorBattle";
+    battle.className = "grid";
+    const fields = new Map();
+    const starResizers = [];
+    const areas = [...new Set([...(state.settings.catalog?.common.areas.map(area => area.label) || M.prefectures),
+      ...Object.keys(state.settings.shopsByArea || {}), ...state.records.flatMap(item => [item.values.battleArea, item.values.homeArea])])]
+      .filter(Boolean);
+    const showEditorError = error => {
+      $("recordEditorError").textContent = error.message || String(error);
+      $("recordEditorError").hidden = false;
+    };
     const ordered = [...sessionFields, ...battleFieldOrder];
     for (const key of ordered) {
       const field = M.fields.find(([name]) => name === key);
       if (!field) throw new Error(`修正項目が不正です：${key}`);
+      const fieldContainer = document.createElement("div");
+      fieldContainer.dataset.field = key;
       const label = document.createElement("label");
-      label.dataset.editorField = key;
-      label.className = `editor-field editor-${sessionFields.includes(key) ? "context" : ["homeArea", "homeShop"].includes(key) ? "affiliation" : "battle"}`;
+      const title = fieldTitles[key] || field[1];
+      if (title.includes("\n")) label.classList.add("two-line-caption");
       const caption = document.createElement("span");
-      caption.textContent = (fieldTitles[key] || field[1]).replace("\n", "");
-      label.append(caption);
+      caption.className = "field-caption";
+      caption.textContent = title;
+      const controls = document.createElement("span");
+      controls.className = "field-controls";
       const value = record.values[key];
       let choices = null;
-      if (key === "win") choices = [["", "未入力"], ["1", "勝"], ["0", "負"]];
-      else if (checkboxes.includes(key)) choices = [["", "未入力"], ["1", "あり"], ["0", "なし"]];
-      else if (["battleArea", "homeArea"].includes(key)) {
-        choices = [...new Set([...M.prefectures, ...Object.keys(state.settings.shopsByArea || {}), value])]
+      if (["battleArea", "homeArea"].includes(key)) {
+        choices = [...new Set([...areas, value])]
           .filter(Boolean).map(item => [item, item]);
       } else if (["battleShop", "homeShop"].includes(key)) {
         choices = [...new Set([...Object.values(state.settings.shopsByArea || {}).flat(), value])]
@@ -1114,13 +1152,49 @@
           ...(state.settings[lists[key]] || []), ...defaults, value])].filter(Boolean);
         choices = options.map(item => [item, C.label(state.settings, key, item)]);
       }
-      let input, manual;
-      if (choices) {
+      let input, manual, clearToggle;
+      const toggle = key === "win" || checkboxes.includes(key);
+      if (toggle) {
+        input = document.createElement(key === "win" ? "button" : "input");
+        input.type = key === "win" ? "button" : "checkbox";
+        input.dataset.value = value;
+        clearToggle = document.createElement("button");
+        clearToggle.type = "button";
+        clearToggle.className = "editor-clear-flag";
+        clearToggle.setAttribute("aria-label", `${key === "win" ? "勝敗" : title.replace("\n", "")}を未入力に戻す`);
+        const syncClear = () => {
+          clearToggle.disabled = input.dataset.value === "";
+          clearToggle.textContent = clearToggle.disabled ? "未入力" : "未入力に戻す";
+        };
+        clearToggle.onclick = () => {
+          input.dataset.value = "";
+          if (key === "win") input.setAttribute("aria-pressed", "false");
+          else input.checked = false;
+          syncClear();
+        };
+        if (key === "win") {
+          input.className = "win-toggle";
+          input.textContent = "勝";
+          input.setAttribute("aria-pressed", String(value === "1"));
+          input.onclick = () => {
+            const pressed = input.getAttribute("aria-pressed") !== "true";
+            input.setAttribute("aria-pressed", String(pressed));
+            input.dataset.value = pressed ? "1" : "0";
+            syncClear();
+          };
+        } else {
+          input.checked = value === "1";
+          input.onchange = () => { input.dataset.value = input.checked ? "1" : "0"; syncClear(); };
+          label.className = "checkbox-field";
+          addConditionIcon(caption, key);
+        }
+        syncClear();
+      } else if (choices) {
         input = document.createElement("select");
-        if (!["win", ...checkboxes].includes(key)) choices.unshift(["", "未入力"]);
+        choices.unshift(["", "未入力"]);
         if (!choices.some(([optionValue]) => optionValue === value)) choices.push([value, value]);
         for (const [optionValue, text] of choices) input.add(new Option(text, optionValue));
-        if (!["win", ...checkboxes].includes(key)) {
+        if (!["battleArea", "homeArea"].includes(key)) {
           const option = new Option("直接入力…", "");
           option.dataset.manual = "true";
           input.add(option);
@@ -1135,26 +1209,98 @@
         }
         input.value = value;
       } else {
-        input = document.createElement(["note", "nameNote", "myStars", "opponentStars"].includes(key) ? "textarea" : "input");
-        if (key === "date") { input.type = "date"; input.required = true; }
+        input = document.createElement(["myStars", "opponentStars"].includes(key) ? "textarea" : "input");
+        if (key === "date") { input.type = "text"; input.required = true; setupDateValidation(input); }
         if (key === "opponent") input.required = true;
         input.value = ["myStars", "opponentStars"].includes(key) ? C.formatStars(value) : value;
       }
-      input.setAttribute("aria-label", caption.textContent);
-      label.append(input);
-      if (manual) label.append(manual);
-      editorControls.set(key, { input, manual });
-      container.append(label);
+      input.setAttribute("aria-label", title.replace("\n", ""));
+      if (key === "win") fieldContainer.append(input, clearToggle);
+      else if (checkboxes.includes(key)) {
+        label.append(input, caption);
+        fieldContainer.append(label, clearToggle);
+      } else {
+        if (key === "opponentCar") {
+          const row = document.createElement("span");
+          row.className = "opponent-car-controls";
+          const manufacturer = document.createElement("select");
+          manufacturer.setAttribute("aria-label", "相手車種のメーカー");
+          const groups = C.vehicleGroups(state.settings);
+          if (value && !groups.some(group => group.values.includes(value))) {
+            let unclassified = groups.find(group => group.manufacturer === null);
+            if (!unclassified) groups.push(unclassified = { manufacturer: null, values: [] });
+            unclassified.values.push(value);
+          }
+          const groupKey = group => group.manufacturer === null ? "unclassified" : `manufacturer:${group.manufacturer}`;
+          manufacturer.replaceChildren(new Option("メーカー選択", ""), ...groups.map(group =>
+            new Option(group.manufacturer || "メーカー未分類", groupKey(group))));
+          const selected = groups.find(group => group.values.includes(value));
+          manufacturer.value = selected ? groupKey(selected) : groups.length === 1 && groups[0].manufacturer === null ? "unclassified" : "";
+          const updateVehicles = () => {
+            const current = input.value;
+            const isManual = input.selectedOptions[0]?.dataset.manual === "true";
+            const group = groups.find(item => groupKey(item) === manufacturer.value);
+            const values = [...new Set([...(group?.values || []), current])].filter(Boolean);
+            const manualOption = new Option("直接入力…", "");
+            manualOption.dataset.manual = "true";
+            input.replaceChildren(new Option("未入力", ""), ...values.map(item => new Option(item, item)), manualOption);
+            if (isManual) input.selectedIndex = input.options.length - 1;
+            else input.value = current;
+          };
+          manufacturer.addEventListener("change", updateVehicles);
+          updateVehicles();
+          row.append(manufacturer, input);
+          controls.append(row);
+        } else controls.append(input);
+        if (manual) controls.append(manual);
+        label.append(caption, controls);
+        fieldContainer.append(label);
+        if (key === "date") attachDateCalendar(input, "recordEditorDateCalendar", showEditorError);
+      }
+      editorControls.set(key, { input, manual, toggle });
+      fields.set(key, fieldContainer);
     }
     for (const key of ["myStars", "opponentStars"]) {
       const { input } = editorControls.get(key);
-      setupStarInput(input, editorObservers);
+      const resize = setupStarInput(input, editorObservers);
+      starResizers.push(resize);
       const rankKey = key === "myStars" ? "myRank" : "opponentRank";
       const validate = () => input.setCustomValidity(M.rankStarsError(editorValues()[rankKey], input.value));
       input.addEventListener("input", validate);
       editorControls.get(rankKey).input.addEventListener("change", validate);
+      setupRankStars(input, key, direction => {
+        const values = M.adjustRankStars(editorValues(), key, direction);
+        const rank = editorControls.get(rankKey).input;
+        if (!Array.from(rank.options).some(option => option.value === values[rankKey])) rank.add(new Option(values[rankKey], values[rankKey]));
+        rank.value = values[rankKey];
+        input.value = C.formatStars(values[key]);
+        validate();
+        resize();
+      }, showEditorError);
     }
+    round.append(...roundFields.map(key => fields.get(key)));
+    card.append(...["card", "myRank", "myStars"].map(key => fields.get(key)));
+    const row = (name, ...keys) => battleRow(name, ...keys.map(key => fields.get(key)));
+    fields.get("teamShop").classList.add("secondary-battle-field");
+    const course = document.createElement("div");
+    course.className = "course-block full-width";
+    const conditions = document.createElement("div");
+    conditions.className = "checkbox-row course-conditions";
+    conditions.append(...["choice", "night", "random"].map(key => fields.get(key)));
+    course.append(fields.get("course"), conditions);
+    fields.get("win").className = "full-width win-field";
+    battle.append(
+      row("opponent", "opponent", "nameNote"),
+      row("affiliation", "homeArea", "homeShop"),
+      row("rank", "opponentRank", "opponentStars"),
+      row("team", "team", "teamShop"),
+      course, fields.get("car"), fields.get("opponentCar"),
+      row("shop", "battleArea", "battleShop"),
+      row("behavior", "behavior", "note"), fields.get("win")
+    );
+    container.append(round, card, battle);
     $("recordEditor").showModal();
+    starResizers.forEach(resize => resize());
   }
   function recordsTable(records, mode, { matches = new Map(), filters = {}, savedStats = null } = {}) {
     const opponentHistory = mode === "opponent";
@@ -1528,12 +1674,14 @@
     const date = historyDateFilter.value;
     const searchRows = M.recordHistoryPage(state.records, query, 0, "", "", date).searchRows;
     updateColumnFilter(historyOpponentFilter, searchRows, "opponent");
+    if (!historyOpponentOptions.hidden) renderHistoryOpponentOptions();
     updateColumnFilter(historyCardFilter, searchRows.filter(M.opponentNameFilter(historyOpponentFilter.value)), "card");
-    const result = M.recordHistoryPage(state.records, query, historyPage, historyOpponentFilter.value, historyCardFilter.value, date);
+    const opponentQuery = historyOpponentSearch.value.trim();
+    const result = M.recordHistoryPage(state.records, query, historyPage, historyOpponentFilter.value, historyCardFilter.value, date, opponentQuery);
     const opponent = historyOpponentFilter.value;
     historyPage = result.page;
     const count = value => value.toLocaleString("ja-JP");
-    const total = query || date || opponent || historyCardFilter.value ? `検索結果：${count(result.total)}件 / 全${count(state.records.length)}件`
+    const total = query || date || opponent || opponentQuery || historyCardFilter.value ? `検索結果：${count(result.total)}件 / 全${count(state.records.length)}件`
       : `全${count(result.total)}件`;
     $("recordSearchInfo").textContent = result.total
       ? `${total}（${count(result.firstShown)}〜${count(result.lastShown)}件目を表示）` : total;
@@ -1543,12 +1691,16 @@
     $("historyPageNumber").textContent = `${count(historyPage + 1)} / ${count(result.lastPage + 1)}ページ`;
     const container = $("recordList");
     const left = container.firstElementChild?.scrollLeft || 0;
-    const filters = { 日付: historyDateFilter, "相手・ランク": historyOpponentFilter, 自カード: historyCardFilter };
-    const focused = Object.values(filters).find(filter => filter === document.activeElement);
+    const filters = { 日付: historyDateFilter, "相手・ランク": historyOpponentControls, 自カード: historyCardFilter };
+    const focused = [historyDateFilter, historyOpponentSearch, historyOpponentToggle, historyCardFilter]
+      .find(filter => filter === document.activeElement);
+    const selection = focused === historyOpponentSearch
+      ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
     const wrapper = recordsTable(result.rows, "opponent", { matches: result.matches, filters });
     container.replaceChildren(wrapper);
     wrapper.scrollLeft = left;
     if (focused) focused.focus({ preventScroll: true });
+    if (selection) historyOpponentSearch.setSelectionRange(...selection);
   }
   function changeHistoryPage(step, button) {
     historyPage += step;
@@ -1694,39 +1846,6 @@
     $("error").hidden = true;
   }
   buildFields();
-  const battleAreaInput = $("field-battleArea");
-  const battleAreaButton = document.createElement("button");
-  battleAreaButton.type = "button";
-  battleAreaButton.id = "battleAreaButton";
-  battleAreaButton.setAttribute("aria-label", "対戦店舗エリア");
-  battleAreaButton.setAttribute("aria-haspopup", "dialog");
-  battleAreaInput.hidden = true;
-  battleAreaInput.after(battleAreaButton);
-  battleAreaButton.onclick = () => {
-    const options = $("battleAreaOptions");
-    options.replaceChildren();
-    let target;
-    for (const option of battleAreaInput.options) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = option.textContent;
-      button.setAttribute("aria-pressed", String(option.value === battleAreaInput.value));
-      button.onclick = () => {
-        $("battleAreaPicker").close();
-        if (option.value === battleAreaInput.value) return;
-        battleAreaInput.value = option.value;
-        battleAreaInput.dispatchEvent(new Event("input", { bubbles: true }));
-        battleAreaButton.textContent = option.value || "未入力";
-        battleAreaButton.focus();
-      };
-      if (option.value === (battleAreaInput.value || "愛知県")) target = button;
-      options.append(button);
-    }
-    $("battleAreaPicker").showModal();
-    $("battleAreaPickerTitle").focus();
-    if (target) options.scrollTop = target.offsetTop - options.offsetTop - (options.clientHeight - target.offsetHeight) / 2;
-  };
-  $("battleAreaCancel").onclick = () => $("battleAreaPicker").close();
   for (const label of document.querySelectorAll("label")) {
     if (label.classList.contains("plain-label")) continue;
     const caption = document.createElement("span");
@@ -1742,7 +1861,9 @@
   for (const key of checkboxes) {
     const input = $(`field-${key}`);
     const label = input.closest("label");
-    label.replaceChildren(input, label.querySelector(".field-caption"));
+    const caption = label.querySelector(".field-caption");
+    addConditionIcon(caption, key);
+    label.replaceChildren(input, caption);
   }
   const courseLabel = $("field-course").closest("label");
   $("field-course").setAttribute("aria-label", "コース");
@@ -1764,7 +1885,7 @@
   battleField("note").classList.remove("full-width");
   $("primaryFields").replaceChildren(
     battleRow("opponent", battleField("opponent"), battleField("nameNote")),
-    $("opponentResult"), $("affiliationFields"),
+    battleRow("affiliation", battleField("homeArea"), battleField("homeShop")), $("opponentResult"),
     battleRow("rank", battleField("opponentRank"), battleField("opponentStars")),
     battleRow("team", battleField("team"), battleField("teamShop")),
     $("courseBlock"), $("courseResult"), $("courseHistory"), battleField("car"), battleField("opponentCar"),
@@ -1773,10 +1894,9 @@
     battleField("win")
   );
   for (const [key, accessibleName] of [["teamShop", "チーム所属店舗"], ["battleShop", "対戦店舗"]]) {
-    battleField(key).classList.add("secondary-battle-field");
+    if (key === "teamShop") battleField(key).classList.add("secondary-battle-field");
     $(`field-${key}`).setAttribute("aria-label", accessibleName);
   }
-  battleField("battleArea").querySelector(".field-caption").textContent = "対戦店舗";
   for (const button of document.querySelectorAll("[data-help]")) {
     button.addEventListener("click", () => {
       $("helpTitle").textContent = button.getAttribute("aria-label");
@@ -1785,6 +1905,12 @@
     });
   }
   $("closeHelp").onclick = () => $("helpDialog").close();
+  $("helpDialog").addEventListener("keydown", event => {
+    if (event.key === "Escape" && !event.isComposing) {
+      event.preventDefault();
+      $("helpDialog").close();
+    }
+  });
   for (const id of ["cardTeamDetails"]) {
     let width = 0;
     const observer = new ResizeObserver(([entry]) => {
@@ -2127,9 +2253,92 @@
   };
   $("historyPrevious").onclick = event => changeHistoryPage(-1, event.currentTarget);
   $("historyNext").onclick = event => changeHistoryPage(1, event.currentTarget);
+  historyOpponentControls.className = "history-opponent-combobox";
+  historyOpponentSearch.type = "search";
+  historyOpponentSearch.className = "opponent-column-filter";
+  historyOpponentSearch.placeholder = "相手名を検索";
+  historyOpponentSearch.setAttribute("aria-label", "相手名を部分一致で検索");
+  historyOpponentSearch.setAttribute("role", "combobox");
+  historyOpponentSearch.setAttribute("aria-autocomplete", "list");
+  historyOpponentSearch.setAttribute("aria-controls", "historyOpponentOptions");
+  historyOpponentSearch.setAttribute("aria-expanded", "false");
+  historyOpponentToggle.type = "button";
+  historyOpponentToggle.textContent = "▼";
+  historyOpponentToggle.setAttribute("aria-label", "相手の候補を表示");
+  historyOpponentToggle.setAttribute("aria-controls", "historyOpponentOptions");
+  historyOpponentOptions.id = "historyOpponentOptions";
+  historyOpponentOptions.className = "history-opponent-options";
+  historyOpponentOptions.setAttribute("role", "listbox");
+  historyOpponentOptions.setAttribute("aria-label", "対戦相手の候補");
+  historyOpponentOptions.hidden = true;
+  function showHistoryOpponentOptions(open) {
+    if (open && historyOpponentOptions.hidden) renderHistoryOpponentOptions();
+    historyOpponentOptions.hidden = !open;
+    historyOpponentSearch.setAttribute("aria-expanded", String(open));
+    historyOpponentToggle.setAttribute("aria-expanded", String(open));
+  }
+  function renderHistoryOpponentOptions() {
+    const query = historyOpponentSearch.value.trim().normalize("NFKC").toLowerCase();
+    const names = Array.from(historyOpponentFilter.options).slice(1)
+      .map(option => option.value)
+      .filter(name => name.normalize("NFKC").toLowerCase().includes(query));
+    historyOpponentOptions.replaceChildren();
+    for (const name of ["", ...names]) {
+      const option = document.createElement("button");
+      option.type = "button";
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", String(historyOpponentFilter.value === name));
+      option.textContent = name || "すべて";
+      option.onclick = () => {
+        historyOpponentFilter.value = name;
+        historyOpponentSearch.value = name;
+        showHistoryOpponentOptions(false);
+        historyPage = 0;
+        renderSavedRecords();
+        historyOpponentSearch.focus({ preventScroll: true });
+      };
+      historyOpponentOptions.append(option);
+    }
+  }
+  const searchOpponent = () => { historyPage = 0; renderSavedRecords(); };
+  historyOpponentSearch.addEventListener("input", event => {
+    historyOpponentFilter.value = "";
+    if (!event.isComposing) { searchOpponent(); showHistoryOpponentOptions(true); }
+  });
+  historyOpponentSearch.addEventListener("compositionend", () => { searchOpponent(); showHistoryOpponentOptions(true); });
+  historyOpponentSearch.addEventListener("keydown", event => {
+    if (event.isComposing) return;
+    if (event.key === "Escape") showHistoryOpponentOptions(false);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      showHistoryOpponentOptions(true);
+      const options = historyOpponentOptions.querySelectorAll("button");
+      if (options.length) options[event.key === "ArrowDown" ? 0 : options.length - 1].focus();
+    }
+  });
+  historyOpponentToggle.onclick = () => {
+    showHistoryOpponentOptions(historyOpponentOptions.hidden);
+    if (!historyOpponentOptions.hidden) historyOpponentSearch.focus({ preventScroll: true });
+  };
+  historyOpponentOptions.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      showHistoryOpponentOptions(false);
+      historyOpponentSearch.focus({ preventScroll: true });
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const options = Array.from(historyOpponentOptions.querySelectorAll("button"));
+      const index = options.indexOf(document.activeElement);
+      if (index < 0) return;
+      event.preventDefault();
+      options[(index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length].focus();
+    }
+  });
+  document.addEventListener("click", event => {
+    if (!historyOpponentControls.contains(event.target)) showHistoryOpponentOptions(false);
+  });
+  historyOpponentControls.append(historyOpponentSearch, historyOpponentToggle, historyOpponentOptions);
   for (const [filter, title] of [
     [historyDateFilter, "対戦日で絞り込み"],
-    [historyOpponentFilter, "過去実績の相手で絞り込み"],
     [historyCardFilter, "対戦相手の自カードで絞り込み"]
   ]) {
     filter.className = filter === historyDateFilter ? "opponent-column-filter history-date-filter" : "opponent-column-filter";
@@ -2139,7 +2348,8 @@
   }
   $("search").oninput = () => {
     historyPage = 0;
-    const open = Boolean($("search").value.trim() || historyDateFilter.value || historyOpponentFilter.value || historyCardFilter.value);
+    const open = Boolean($("search").value.trim() || historyDateFilter.value || historyOpponentFilter.value ||
+      historyOpponentSearch.value.trim() || historyCardFilter.value);
     if ($("savedRecords").open !== open) $("savedRecords").open = open;
     else renderSavedRecords();
   };

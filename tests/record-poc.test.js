@@ -430,6 +430,20 @@ test("opponent column filtering ignores other columns and combines with history 
   assert.equal(result.page, 0);
 });
 
+test("opponent name text search combines with existing filters and pagination", () => {
+  const wanted = record({ opponent: "ＡＢＣ選手", homeShop: "東京", date: "2026-11-19", card: "A" });
+  const wrongName = record({ opponent: "別の相手", nameNote: "ABC", opponentRank: "ABC", homeShop: "東京", date: "2026-11-19", card: "A" });
+  const wrongDate = record({ opponent: "abc選手", homeShop: "東京", date: "2026-11-20", card: "A" });
+  const wrongCard = record({ opponent: "abc選手", homeShop: "東京", date: "2026-11-19", card: "B" });
+  const records = [wanted, ...Array(51).fill(wrongName), wrongDate, wrongCard];
+  const found = M.recordHistoryPage(records, "東京", 2, "", "A", "2026-11-19", "  abc  ");
+  assert.deepEqual(found.rows, [wanted]);
+  assert.equal(found.total, 1);
+  assert.equal(found.page, 0);
+  assert.equal(M.recordHistoryPage(records, "", 0, "ＡＢＣ選手", "", "", "別").total, 0);
+  assert.deepEqual(M.recordHistoryPage(records, "", 0, "ＡＢＣ選手", "", "", "ABC").rows, [wanted]);
+});
+
 test("opponent dropdown uses all search results and releases a stale selection", () => {
   const oldest = record({ opponent: "Older", note: "shared" });
   const recent = record({ opponent: "Recent", note: "shared" });
