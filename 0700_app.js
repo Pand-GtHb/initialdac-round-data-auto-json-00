@@ -169,7 +169,7 @@ const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v26_record_send";
 const MAX_LOG_LINES = 100;
 const MONITOR_INTERVAL_MS = 10000;
 let monitorLogSession = 0;
-const DEFAULT_FILTER_MINUTES = 15;
+const DEFAULT_FILTER_MINUTES = 120;
 const DEFAULT_MY_RANK_KEY = "R7";
 /*
  * 診断比較は本番選出・学習・保存上限を変更しない。
@@ -662,6 +662,7 @@ const State = {
   copyAreaHistory: [],
   recordSnapshot: null,
   recordCandidates: [],
+  recordOverrideKeys: new Set(),
   myRankKey: DEFAULT_MY_RANK_KEY,
   recentClicks: [],
   recentClickSet: null,
@@ -1336,7 +1337,7 @@ function applyRoundDataJson(
   }
 
   State.filtered =
-    [...State.all, ...State.recordCandidates];
+    recordPopulation();
 
   const genTime =
     State.generatedAt
@@ -2369,21 +2370,27 @@ function buildRecordIntegration(snapshot, players, areas, now = Date.now()) {
   }
   const playerCounts = new Map();
   const playerIdentities = new Map();
+  const playersByName = new Map();
   for (const player of players) {
     const key = buildPlayerIdentityKey(player);
     playerCounts.set(key, (playerCounts.get(key) || 0) + 1);
     playerIdentities.set(key, JSON.stringify([
       normalizePlayerName(player.name ?? ""), normalizePlayerName(player.shopname ?? "")
     ]));
+    const name = normalizePlayerName(player.name ?? "");
+    if (!playersByName.has(name)) playersByName.set(name, []);
+    playersByName.get(name).push(player);
   }
   const targets = {};
   const latest = new Map();
   const identities = new Map();
+  const recordNames = new Map();
+  const overrideKeys = new Set();
   const areaHistory = [];
   const sorted = [...snapshot.matches].sort((a, b) => a.at - b.at);
   for (const match of sorted) {
     if (!match || typeof match.name !== "string" || typeof match.shop !== "string" ||
-        typeof match.area !== "string" || !match.name.trim() || !match.shop.trim() ||
+        typeof match.area !== "string" || !match.name.trim() ||
         !Number.isFinite(match.at) || match.at > now ||
         buildDailyKey(new Date(match.at), 540) !== day) {
       throw new Error("記録アプリの対戦実績が不正です。");
@@ -2393,34 +2400,51 @@ function buildRecordIntegration(snapshot, players, areas, now = Date.now()) {
     const identity = JSON.stringify([normalizePlayerName(match.name), normalizePlayerName(match.shop)]);
     if (!identities.has(key)) identities.set(key, new Set());
     identities.get(key).add(identity);
+    const name = normalizePlayerName(match.name);
+    if (!recordNames.has(name)) recordNames.set(name, new Set());
+    recordNames.get(name).add(identity);
   }
   for (const match of sorted) {
-    const key = buildPlayerIdentityKey({ name: match.name, shopname: match.shop });
+    const originalKey = buildPlayerIdentityKey({ name: match.name, shopname: match.shop });
     const identity = JSON.stringify([normalizePlayerName(match.name), normalizePlayerName(match.shop)]);
-    if (identities.get(key).size !== 1) continue;
-    if ((playerCounts.get(key) || 0) > 1 ||
-        (playerCounts.has(key) && playerIdentities.get(key) !== identity)) continue;
+    if (identities.get(originalKey).size !== 1) continue;
+    if ((playerCounts.get(originalKey) || 0) > 1 ||
+        (playerCounts.has(originalKey) && playerIdentities.get(originalKey) !== identity)) continue;
+    const name = normalizePlayerName(match.name);
+    const sameName = playersByName.get(name) || [];
+    let player = sameName.find(p => buildPlayerIdentityKey(p) === originalKey);
+    if (!player && recordNames.get(name).size === 1 && sameName.length === 1 &&
+        (!match.shop.trim() || !String(sameName[0].shopname ?? "").trim())) {
+      const possible = sameName[0];
+      const possibleKey = buildPlayerIdentityKey(possible);
+      const mergedKey = buildPlayerIdentityKey({ name: match.name, shopname: match.shop.trim() || possible.shopname || "" });
+      if (playerCounts.get(possibleKey) === 1 &&
+          (mergedKey === originalKey || !identities.has(mergedKey))) player = possible;
+    }
+    const shop = match.shop.trim() || player?.shopname || "";
+    const key = buildPlayerIdentityKey({ name: match.name, shopname: shop });
+    if (player) overrideKeys.add(buildPlayerIdentityKey(player));
     const area = areaKeys.get(match.area);
     const existing = targets[key];
     const history = [...(existing?.history || []), match.at].slice(-5);
     targets[key] = {
-      key, name: match.name, shopname: match.shop, rankKey: match.rankKey,
+      key, name: match.name, shopname: shop, rankKey: match.rankKey,
       copyCount: (existing?.copyCount || 0) + 1,
       firstCopiedAt: existing?.firstCopiedAt ?? match.at,
       lastCopiedAt: match.at, dailyKey: day, history,
       battleArea: area ?? ""
     };
-    latest.set(key, match);
+    latest.set(key, { match, player, shop });
     if (area !== undefined && area !== null) areaHistory.push({ t: match.at, area });
   }
   const candidates = [];
-  for (const [key, match] of latest) {
-    if (playerCounts.has(key)) continue;
+  for (const { match, player, shop } of latest.values()) {
     const ruby = /^R[1-8]$/.test(match.rankKey || "");
     const pride = /^P_[A-G]$/.test(match.rankKey || "");
     if (!ruby && !pride) continue;
     const candidate = {
-      name: match.name, shopname: match.shop,
+      ...player,
+      name: match.name, shopname: shop,
       area: areaKeys.get(match.area) ?? "",
       updateDate: new Date(match.at + 9 * 60 * 60 * 1000).toISOString().slice(0, 19).replace("T", " "),
       onlineBattleRankId: ruby ? RUBY_ID : "",
@@ -2431,7 +2455,14 @@ function buildRecordIntegration(snapshot, players, areas, now = Date.now()) {
     if (getPlayerRankKey(candidate) !== match.rankKey) continue;
     candidates.push(candidate);
   }
-  return { targets, areaHistory, candidates };
+  return { targets, areaHistory, candidates, overrideKeys };
+}
+
+function recordPopulation() {
+  return [
+    ...State.all.filter(player => !State.recordOverrideKeys.has(buildPlayerIdentityKey(player))),
+    ...State.recordCandidates
+  ];
 }
 
 function setRecordIntegration(snapshot, now = Date.now()) {
@@ -2441,6 +2472,7 @@ function setRecordIntegration(snapshot, now = Date.now()) {
   const integration = buildRecordIntegration(snapshot, State.all, AreaList, now);
   State.recordSnapshot = snapshot;
   State.recordCandidates = integration.candidates;
+  State.recordOverrideKeys = integration.overrideKeys;
   State.pinkTargets = integration.targets;
   State.copyAreaHistory = integration.areaHistory;
   State.phaseAdjust.pink = 0;
@@ -2461,6 +2493,7 @@ function setRecordIntegration(snapshot, now = Date.now()) {
 function clearRecordIntegration() {
   State.recordSnapshot = null;
   State.recordCandidates = [];
+  State.recordOverrideKeys = new Set();
   State.filtered = State.filtered.filter(player => !player.__recordOnly);
   State.pinkTargets = {};
   State.copyAreaHistory = [];
@@ -2486,11 +2519,12 @@ function isRecordFrame() {
 
 function expireRecordIntegration() {
   if (!State.recordSnapshot ||
-      State.recordSnapshot.day.replace(/-/g, "") === buildDailyKey(new Date(), 540)) return;
+      State.recordSnapshot.day.replace(/-/g, "") === buildDailyKey(new Date(), 540)) return false;
   clearRecordIntegration();
   recordBridgeConnected = false;
   showRecordBridgeStatus(false);
   if (isRecordFrame()) window.parent.postMessage({ channel: RECORD_CHANNEL, type: "ready" }, RECORD_PARENT_ORIGIN);
+  return true;
 }
 
 function refreshRecordDisplay() {
@@ -2520,6 +2554,14 @@ function logRecordSend(request, outcome) {
   }, { onError: message => logError(message) });
 }
 
+function recordSendTimer(request) {
+  return setTimeout(() => {
+    recordBridgePending.delete(request.id);
+    logRecordSend(request, "timeout");
+    logError("記録アプリから応答がありません。下書きを確認してから再送してください。");
+  }, 10000);
+}
+
 function sendToRecord(text, playerName = "", shopName = "", action = "name") {
   const request = { id: crypto.randomUUID(), requestedAt: Date.now(),
     action, name: playerName || text, shop: shopName,
@@ -2531,11 +2573,7 @@ function sendToRecord(text, playerName = "", shopName = "", action = "name") {
     logWarn("[記録連携] 記録アプリに接続されていません。記録アプリとViewerを最新版にして再読み込みするか、右クリック・長押しの「コピー」を利用してください。");
     return false;
   }
-  const timer = setTimeout(() => {
-    recordBridgePending.delete(request.id);
-    logRecordSend(request, "timeout");
-    logError("記録アプリから応答がありません。下書きを確認してから再送してください。");
-  }, 10000);
+  const timer = recordSendTimer(request);
   recordBridgePending.set(request.id, { timer, request });
   try {
     window.parent.postMessage({ channel: RECORD_CHANNEL, type: "apply", id: request.id, text }, RECORD_PARENT_ORIGIN);
@@ -2584,6 +2622,25 @@ function setupRecordBridge() {
       showRecordBridgeStatus(false);
       recordBridgeLastSnapshot = "";
       refreshRecordDisplay();
+    } else if (event.data.type === "confirm-wait" && typeof event.data.id === "string" &&
+               recordBridgePending.has(event.data.id)) {
+      const pending = recordBridgePending.get(event.data.id);
+      if (!pending.waitingForConfirmation) {
+        try {
+          window.parent.postMessage({ channel: RECORD_CHANNEL, type: "confirm-ready", id: event.data.id }, RECORD_PARENT_ORIGIN);
+          clearTimeout(pending.timer);
+          pending.waitingForConfirmation = true;
+        } catch (error) {
+          logError(`記録アプリへの確認応答に失敗しました：${error.message}`);
+        }
+      }
+    } else if (event.data.type === "confirm-done" && typeof event.data.id === "string" &&
+               recordBridgePending.has(event.data.id)) {
+      const pending = recordBridgePending.get(event.data.id);
+      if (pending.waitingForConfirmation) {
+        pending.waitingForConfirmation = false;
+        pending.timer = recordSendTimer(pending.request);
+      }
     } else if (event.data.type === "result" && typeof event.data.id === "string" &&
                recordBridgePending.has(event.data.id)) {
       const pending = recordBridgePending.get(event.data.id);
@@ -4989,7 +5046,7 @@ function buildMatchingCandidates(
     offsetSec = 0
   } = {}
 ) {
-  expireRecordIntegration();
+  if (expireRecordIntegration()) applyFilters();
 
   if (!saveEvent) {
     State.latestCandidateEventIdForCopy =
@@ -5041,6 +5098,8 @@ function buildMatchingCandidates(
       if (!p.__rankKey) {
         return false;
       }
+
+      if (p.__recordOnly) return true;
 
       if (
         p.__rankKey.startsWith("R")
@@ -5173,7 +5232,7 @@ function buildMatchingCandidates(
 
   const areaDensityContext =
     buildAreaDensityContext(
-      State.filtered.filter(p => !p.__recordOnly)
+      State.filtered
     );
 
   applyCandidateSlotScores(
@@ -5557,7 +5616,7 @@ function applyFilters() {
   let invalidCount = 0;
 
   State.filtered =
-    [...State.all, ...State.recordCandidates].filter(
+    recordPopulation().filter(
       p => {
 
         if (
@@ -6896,7 +6955,7 @@ function saveCopyEventUnified(
     applyCandidateSlotScores(
       [scoredPlayer],
       buildAreaDensityContext(
-        State.filtered.filter(p => !p.__recordOnly)
+        State.filtered
       ),
       [
         ...State.matchingScoredAll,

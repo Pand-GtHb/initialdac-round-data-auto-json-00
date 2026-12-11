@@ -60,16 +60,18 @@ test('record integration derives Pink, area history and missing candidates from 
   assert.equal(result.targets[key].lastCopiedAt, latest);
   assert.equal(result.targets[key].battleArea, '12');
   assert.deepEqual(result.areaHistory.map(item => item.area), ['12', '24', '12']);
-  assert.equal(result.candidates.length, 1);
-  assert.equal(result.candidates[0].pridePoint, '510');
-  assert.equal(result.candidates[0].area, '12');
-  assert.equal(ViewerApp.parseDateJST(result.candidates[0].updateDate).getTime(), latest);
-  assert.equal(ViewerDomain.getPlayerRankKey(result.candidates[0]), 'P_C');
+  assert.equal(result.candidates.length, 2);
+  const recorded = result.candidates.find(player => player.name === '非公開相手');
+  assert.equal(recorded.pridePoint, '510');
+  assert.equal(recorded.area, '12');
+  assert.equal(ViewerApp.parseDateJST(recorded.updateDate).getTime(), latest);
+  assert.equal(ViewerDomain.getPlayerRankKey(recorded), 'P_C');
+  assert.ok(result.overrideKeys.has(publicKey));
   const previousTargets = ViewerApp.State.pinkTargets;
   try {
     result.targets[key].dailyKey = ViewerPersistence.buildDailyKey(new Date(), 540);
     ViewerApp.State.pinkTargets = result.targets;
-    const timing = ViewerApp.getCandidateTimingLog(result.candidates[0], now);
+    const timing = ViewerApp.getCandidateTimingLog(recorded, now);
     assert.equal(timing.phaseAnchorType, 'pink-last-match');
     assert.equal(timing.phaseAnchorAtMs, latest);
     assert.equal(timing.pinkLastEncounterAgeSec, (now - latest) / 1000);
@@ -92,7 +94,79 @@ test('record-only opponents without rank remain Pink targets but not prediction 
   assert.deepEqual(result.candidates, []);
 });
 
-test('recorded battle areas feed diagnostic comparisons without changing affiliation population or live scores', () => {
+test('recorded opponents merge by a unique name only when a shop is missing', () => {
+  const at = Date.parse('2026-12-07T04:00:00+09:00');
+  const players = [
+    { name: '一意', shopname: '所属店', starCnt: 7 },
+    { name: '同名', shopname: 'Ａ店' }, { name: '同名', shopname: 'Ｂ店' },
+    { name: '別店舗', shopname: '元店' },
+    { name: '未設定', shopname: '' }
+  ];
+  const match = (name, shop, rankKey = 'R4') =>
+    ({ name, shop, at, area: '大阪府', rankKey, pridePoint: '' });
+  const result = ViewerApp.buildRecordIntegration({ day: '2026-12-07', matches: [
+    match('一意', ''), match('同名', ''), match('別店舗', '別店'), match('未設定', '新店'),
+    match('ランク不明', '', '')
+  ] }, players, { 24: '大阪府' }, at);
+  const key = player => ViewerDomain.buildPlayerIdentityKey(player);
+  assert.ok(result.overrideKeys.has(key(players[0])));
+  assert.ok(result.overrideKeys.has(key(players[4])));
+  assert.ok(!result.overrideKeys.has(key(players[1])));
+  assert.ok(!result.overrideKeys.has(key(players[2])));
+  assert.ok(!result.overrideKeys.has(key(players[3])));
+  assert.equal(result.candidates.find(p => p.name === '一意').shopname, '所属店');
+  assert.equal(result.candidates.find(p => p.name === '一意').starCnt, 4);
+  assert.equal(result.candidates.find(p => p.name === '同名').shopname, '');
+  assert.ok(result.targets[key({ name: '未設定', shopname: '新店' })]);
+  assert.ok(result.targets[key({ name: 'ランク不明', shopname: '' })]);
+  assert.ok(!result.candidates.some(p => p.name === 'ランク不明'));
+});
+
+test('recorded players override stale Viewer data and ignore Viewer rank and time filters', () => {
+  const { State } = ViewerApp;
+  const previous = { ...State };
+  const previousQuery = document.querySelectorAll;
+  const previousGet = document.getElementById;
+  try {
+    document.getElementById = () => null;
+    document.querySelectorAll = selector => selector.includes('.ruby-filter:checked') ? [{ value: '7' }] : [];
+    State.scoringConfig = ViewerMatching.resolveScoringConfig(
+      JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scoring_config.json'), 'utf8')));
+    State.myRankKey = 'R7';
+    State.phaseAdjust = { yellow: 0, pink: 0 };
+    State.phaseDiag = { yellow: { sampleCount: 0, trust: 0 }, pink: { sampleCount: 0, trust: 0 } };
+    State.yellowSamples = [];
+    const day = ViewerPersistence.buildDailyKey(new Date(), 540);
+    const date = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6, 8)}`;
+    const now = Date.parse(`${date}T12:00:00+09:00`);
+    const at = now - 20 * 60 * 1000;
+    State.generatedAt = new Date(now).toISOString();
+    State.all = [
+      { name: '記録あり', shopname: '店', area: '12', onlineBattleRankId: ViewerDomain.RUBY_ID,
+        starCnt: 7, updateDate: new Date(now - 5 * 60 * 60 * 1000).toISOString() },
+      { name: '不明', shopname: '店', area: '12', onlineBattleRankId: ViewerDomain.RUBY_ID,
+        starCnt: 7, updateDate: new Date(now).toISOString() }
+    ];
+    ViewerApp.applyAreaListJson({ areas: [{ area: 12, areaName: '東京都' }, { area: 24, areaName: '大阪府' }] });
+    ViewerApp.setRecordIntegration({ day: date, myRankKey: 'R7', matches: [
+      { name: '記録あり', shop: '', area: '大阪府', at, rankKey: 'R4', pridePoint: '' },
+      { name: '不明', shop: '店', area: '大阪府', at, rankKey: '', pridePoint: '' }
+    ] }, now);
+    ViewerApp.applyFilters();
+    assert.deepEqual(State.filtered.map(p => p.name), ['記録あり']);
+    assert.equal(State.filtered[0].area, '24');
+    assert.equal(State.filtered[0].starCnt, 4);
+    ViewerApp.buildMatchingCandidates({ evaluationTimeMs: now, clickedAtMs: now });
+    assert.ok(State.matchingScoredAll.some(p => p.name === '記録あり'));
+    assert.ok(!State.matchingScoredAll.some(p => p.name === '不明'));
+  } finally {
+    Object.assign(State, previous);
+    document.querySelectorAll = previousQuery;
+    document.getElementById = previousGet;
+  }
+});
+
+test('recorded battle areas are used in live scoring instead of affiliation areas', () => {
   const { State } = ViewerApp;
   const previous = { ...State };
   const previousQuery = document.querySelectorAll;
@@ -123,16 +197,16 @@ test('recorded battle areas feed diagnostic comparisons without changing affilia
       matches: [{ name: '公開相手', shop: '所属店', area: '大阪府', at, rankKey: 'R7', pridePoint: '' },
         { name: '記録相手', shop: '記録店', area: '大阪府', at, rankKey: 'R7', pridePoint: '' }]
     }, now);
-    State.filtered = [...players, ...State.recordCandidates];
+    State.filtered = [players[1], ...State.recordCandidates];
     ViewerApp.buildMatchingCandidates({ evaluationTimeMs: now, clickedAtMs: now });
     const known = State.matchingScoredAll.find(p => p.name === '公開相手');
     const missing = State.matchingScoredAll.find(p => p.name === '未対戦');
     const recordOnly = State.matchingScoredAll.find(p => p.name === '記録相手');
-    assert.equal(known.area, '12');
+    assert.equal(known.area, '24');
     assert.equal(known.__battleArea, '24');
     assert.equal(missing.__battleArea, '');
     assert.equal(known.__detail.areaTotalCount, 2);
-    assert.equal(recordOnly.__detail.areaBoost, 1);
+    assert.ok(recordOnly.__detail.areaBoost > 1);
     const comparisons = ViewerApp.buildAnalysisDiagnostics().comparisons;
     const baseline = comparisons.find(c => c.id === 'battle-area-weight-0.00');
     const weighted = comparisons.find(c => c.id === 'battle-area-weight-0.20');
@@ -198,23 +272,23 @@ test('App constants and configuration are exported', () => {
   assert.equal(ViewerApp.STATE.SUMMARY, 'summary');
   assert.equal(ViewerApp.STATE.DETAIL, 'detail');
   assert.equal(ViewerApp.STATE.MATCHING, 'matching');
-  assert.equal(ViewerApp.DEFAULT_FILTER_MINUTES, 15);
+  assert.equal(ViewerApp.DEFAULT_FILTER_MINUTES, 120);
   assert.equal(ViewerApp.DEFAULT_MY_RANK_KEY, 'R7');
   assert.equal(typeof ViewerApp.ANALYSIS_SCRIPT_VERSION, 'string');
   assert.ok(Array.isArray(ViewerApp.ALL_CANDIDATES_COLUMNS));
   assert.ok(ViewerApp.ALL_CANDIDATES_COLUMNS.includes('slotScore'));
 });
 
-test('Time filter defaults to 15 minutes and preserves explicit selections', () => {
+test('Time filter defaults to 120 minutes and preserves explicit selections', () => {
   const previousConfig = ViewerApp.State.scoringConfig;
   const previousGetElementById = document.getElementById;
   try {
     document.getElementById = () => null;
     ViewerApp.State.scoringConfig = null;
-    assert.equal(ViewerApp.readRangeMinutes(), 15);
+    assert.equal(ViewerApp.readRangeMinutes(), 120);
     const source = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scoring_config.json'), 'utf8'));
     ViewerApp.State.scoringConfig = ViewerMatching.resolveScoringConfig(source);
-    assert.equal(ViewerApp.readRangeMinutes(), 15);
+    assert.equal(ViewerApp.readRangeMinutes(), 120);
     ViewerApp.State.scoringConfig.viewerDefaults.filterMinutes = 60;
     assert.equal(ViewerApp.readRangeMinutes(), 60);
     document.getElementById = id => id === 'rangeSelect' ? { value: '30' } : null;
@@ -225,7 +299,7 @@ test('Time filter defaults to 15 minutes and preserves explicit selections', () 
   }
 });
 
-test('Default time filter includes exactly 15 minutes before generatedAt, not prediction time', () => {
+test('Default time filter includes exactly 120 minutes before generatedAt, not prediction time', () => {
   const { State } = ViewerApp;
   const previous = {
     scoringConfig: State.scoringConfig, generatedAt: State.generatedAt,
@@ -238,9 +312,9 @@ test('Default time filter includes exactly 15 minutes before generatedAt, not pr
     State.generatedAt = '2026/10/26 18:00:00';
     State.latestUpdateAt = '2026/10/26 18:10:00';
     State.all = [
-      { updateDate: '2026/10/26 17:44:59' },
-      { updateDate: '2026/10/26 17:45:00' },
-      { updateDate: '2026/10/26 17:45:01' },
+      { updateDate: '2026/10/26 15:59:59' },
+      { updateDate: '2026/10/26 16:00:00' },
+      { updateDate: '2026/10/26 16:00:01' },
       { updateDate: '2026/10/26 18:00:10' }
     ];
     ViewerApp.applyFilters();
@@ -621,7 +695,17 @@ test('record send logs one correlated result and ignores untrusted or duplicate 
   receive({ type: 'result', id: request.id, ok: true }, 'https://example.invalid');
   receive({ type: 'result', id: request.id, ok: true }, 'https://pand-gthb.github.io', {});
   assert.equal(records.filter(record => record.e === 'record-send').length, 1);
+  receive({ type: 'confirm-wait', id: request.id }, 'https://example.invalid');
+  assert.equal(timers.size, 1);
+  receive({ type: 'confirm-wait', id: request.id });
+  assert.equal(timers.size, 0);
+  assert(sent.some(item => item.message.type === 'confirm-ready' && item.message.id === request.id));
+  receive({ type: 'confirm-wait', id: request.id });
+  assert.equal(sent.filter(item => item.message.type === 'confirm-ready').length, 1);
+  receive({ type: 'confirm-done', id: request.id });
+  assert.equal(timers.size, 1);
   receive({ type: 'result', id: request.id, ok: true });
+  assert.equal(timers.size, 0);
   receive({ type: 'result', id: request.id, ok: false });
   app.copyToClipboard('別名', '別名', '別店', 'name');
   const timeout = [...timers.values()][0];

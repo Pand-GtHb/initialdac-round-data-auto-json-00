@@ -19,14 +19,17 @@
   };
   const recordSearchFields = ["opponent", "homeShop", "team", "nameNote", "note", "homeArea", "battleArea", "battleShop", "teamShop"];
   const searchSegmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter("ja", { granularity: "grapheme" }) : null;
-  const normalizeSearch = value => value.normalize("NFKC").toLowerCase();
-  const recordSearchParts = record => recordSearchFields.map(key => normalizeSearch(record.values[key]));
+  const normalizeSearchText = Catalog.normalizeSearchText;
+  function searchText(value) {
+    return String(value ?? "").normalize("NFKC").trim().toLowerCase();
+  }
+  const recordSearchParts = record => recordSearchFields.map(key => normalizeSearchText(record.values[key]));
   function recordSearchMatches(record, input) {
-    const query = normalizeSearch(input);
+    const query = normalizeSearchText(input);
     return query ? searchMatchRanges(recordSearchParts(record), query) : {};
   }
   function searchMatchRanges(parts, query) {
-    const text = parts.join(" ");
+    const text = parts.join("");
     const matches = {};
     let start = text.indexOf(query);
     if (start < 0) return null;
@@ -36,7 +39,7 @@
         const from = Math.max(start, offset);
         const to = Math.min(start + query.length, offset + parts[i].length);
         if (from < to) (matches[recordSearchFields[i]] ||= []).push([from - offset, to - offset]);
-        offset += parts[i].length + 1;
+        offset += parts[i].length;
       }
       start = text.indexOf(query, start + 1);
     }
@@ -47,12 +50,13 @@
   }
   function recordHistoryPage(records, input, requestedPage, opponent = "", card = "", date = "", opponentQuery = "") {
     const pageSize = 50;
-    const query = normalizeSearch(input);
+    const query = normalizeSearchText(input);
     const searchRows = query || date ? records.filter(record => (!date || record.values.date === date) &&
-      (!query || recordSearchParts(record).join(" ").includes(query))) : records;
+      (!query || recordSearchParts(record).join("").includes(query))) : records;
     const opponentRows = opponent ? searchRows.filter(opponentNameFilter(opponent)) : searchRows;
-    const nameQuery = searchText(opponentQuery);
-    const nameRows = nameQuery ? opponentRows.filter(record => searchText(record.values.opponent).includes(nameQuery)) : opponentRows;
+    const nameQuery = normalizeSearchText(opponentQuery);
+    const nameRows = nameQuery ? opponentRows.filter(record =>
+      normalizeSearchText(record.values.opponent).includes(nameQuery)) : opponentRows;
     const matching = card ? nameRows.filter(record => record.values.card === card) : nameRows;
     const visible = opponent && !matching.length && !nameQuery ? searchRows : matching;
     if (visible !== matching) requestedPage = 0;
@@ -73,7 +77,7 @@
     const result = [];
     let offset = 0;
     for (const text of graphemes) {
-      const end = offset + normalizeSearch(text).length;
+      const end = offset + normalizeSearchText(text).length;
       const matched = ranges.some(([from, to]) => from < end && to > offset);
       if (result.length && result[result.length - 1].matched === matched) result[result.length - 1].text += text;
       else result.push({ text, matched });
@@ -112,16 +116,13 @@
       : "過去記録なし";
     return choiceRate ? `コース選択率 ${choiceRate}　${previous}` : previous;
   }
-  function searchText(value) {
-    return value.normalize("NFKC").trim().toLowerCase();
-  }
   function playerSuggestions(records, query, aliases, excludeId) {
-    const needle = searchText(query);
+    const needle = normalizeSearchText(query);
     if (!needle) return [];
     const seen = new Set();
     return [...records].reverse().sort((a, b) => b.values.date.localeCompare(a.values.date) ||
       (b.updatedAt || "").localeCompare(a.updatedAt || "")).filter(record => {
-      if (record.id === excludeId || !searchText(record.values.opponent).includes(needle)) return false;
+      if (record.id === excludeId || !normalizeSearchText(record.values.opponent).includes(needle)) return false;
       const key = JSON.stringify([normalizeName(record.values.opponent), shopKey(record.values.homeShop, aliases)]);
       if (seen.has(key)) return false;
       seen.add(key);
@@ -143,11 +144,11 @@
     };
   }
   function teamSuggestions(records, configured, query, excludeId) {
-    const needle = searchText(query);
+    const needle = normalizeSearchText(query);
     if (!needle) return [];
     const seen = new Set();
     return [...records.filter(r => r.id !== excludeId).map(r => r.values.team), ...configured].filter(team => {
-      const key = searchText(team);
+      const key = normalizeSearchText(team);
       if (!key || !key.includes(needle) || seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -415,7 +416,7 @@
       const name = v.opponent.trim();
       const placeholder = record.id.startsWith("excel-datano:") &&
         name === `相手不明 (Data_No. ${record.id.slice("excel-datano:".length)})`;
-      if (!name || !v.homeShop.trim() || placeholder) continue;
+      if (!name || placeholder) continue;
       const date = normalizeCsvDate(v.date, "対戦");
       const at = hasCurrentOpponentTime(record, aliases) && record.opponentConfirmedAt.slice(0, 10) === date
         ? Date.parse(record.opponentConfirmedAt) : Date.parse(`${date}T00:00:00+09:00`);
@@ -1116,7 +1117,7 @@
     if (/^\s*'(?=[=+\-@])/.test(value)) return value.replace(/^(\s*)'/, "$1");
     return value;
   }
-  const api = { fields, defaultSettings, prefectures, recordSearchMatches, recordHistoryPage, opponentNameFilter, searchHighlightParts, formatWinRate, opponentWinRates, savedOpponentStats, excelHistoryStats, missingExcelBaselines, winRateColor, courseChoiceStats, formatCourseChoiceRate, formatCourseResult, playerSuggestions, applyPlayerCandidate, applyUnknownPlayer, syncDefaultOpponentRank, rankStarsError, adjustRankStars, teamSuggestions, newDraft, hasMatchDraft, withCourse, summarizeMatches, summarizePivot, summarizeTeams, sortCardNames, startOpponentTime, captureOpponentTime, hasCurrentOpponentTime, matchDateTime, undoDraftApplication, viewerRankKey, viewerSnapshot, normalizeName, shopKey, parsePaste, applyPaste, applyPasteWithHistory, mergeTemporaryCounters, nextTemporaryNo,
+  const api = { fields, defaultSettings, prefectures, normalizeSearchText, recordSearchMatches, recordHistoryPage, opponentNameFilter, searchHighlightParts, formatWinRate, opponentWinRates, savedOpponentStats, excelHistoryStats, missingExcelBaselines, winRateColor, courseChoiceStats, formatCourseChoiceRate, formatCourseResult, playerSuggestions, applyPlayerCandidate, applyUnknownPlayer, syncDefaultOpponentRank, rankStarsError, adjustRankStars, teamSuggestions, newDraft, hasMatchDraft, withCourse, summarizeMatches, summarizePivot, summarizeTeams, sortCardNames, startOpponentTime, captureOpponentTime, hasCurrentOpponentTime, matchDateTime, undoDraftApplication, viewerRankKey, viewerSnapshot, normalizeName, shopKey, parsePaste, applyPaste, applyPasteWithHistory, mergeTemporaryCounters, nextTemporaryNo,
     validateSettings, validateDraft, validateRecord, validateBackup, withoutCardNumbers, findHistory, previousCourseMatch, previousOutcome, upsert, editAppRecord, mergeHistory, replaceHistory, toCsv, toImportCsv, toExcelCsv, toCardSlotsCsv, mergeImportCsv };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RecordModel = api;

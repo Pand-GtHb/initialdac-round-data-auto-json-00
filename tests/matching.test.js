@@ -1102,8 +1102,8 @@ test("scoring config resolves defaults, validates inputs and records effective v
   assert.equal(getMatchingSlotCounts(config).normal, 8);
   const defaults = resolveScoringConfig({ meta: { schemaVersion: 1, version: "minimal" } });
   assert.equal(defaults.phaseError.yellowNoDecayThroughCycleCount, 0);
-  assert.equal(config.viewerDefaults.filterMinutes, 15);
-  assert.equal(defaults.viewerDefaults.filterMinutes, 15);
+  assert.equal(config.viewerDefaults.filterMinutes, 120);
+  assert.equal(defaults.viewerDefaults.filterMinutes, 120);
   assert.equal(resolveScoringConfig({ ...source, viewerDefaults: {
     ...source.viewerDefaults, filterMinutes: 30
   } }).viewerDefaults.filterMinutes, 30);

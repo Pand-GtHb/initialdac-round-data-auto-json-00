@@ -185,6 +185,8 @@ fieldset { padding: 0; border: 0; min-width: 0; }
 .summary-table th:not(:first-child) { white-space: nowrap; }
 .summary-table td:nth-child(2) { text-align: left; white-space: pre-wrap; }
 .summary-rank-row td:nth-child(2) { padding-left: 1rem; }
+.summary-table .summary-card-total td { font-size: 1.12rem; font-weight: 700; }
+.summary-rank-toggle { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; white-space: nowrap; }
 @media (max-width: 759px) {
   .summary-group > summary { font-size: .8rem; }
   .summary-group > summary > span:first-child { overflow-wrap: anywhere; }

@@ -4,14 +4,7 @@ globalThis.ViewerUtils = Object.freeze({
       return "";
     }
 
-    s = String(s).trim();
-    s = s.replace(/\u3000/g, " ");
-    // Fold ASCII case before widening it, then convert hiragana to katakana.
-    s = s.toLowerCase();
-    s = s.replace(
-      /[A-Za-z0-9]/g,
-      ch => String.fromCharCode(ch.charCodeAt(0) + 0xFEE0)
-    );
+    s = String(s).normalize("NFKC").trim().toLowerCase();
     s = s.replace(
       /[\u3041-\u3096]/g,
       ch => String.fromCharCode(ch.charCodeAt(0) + 0x60)

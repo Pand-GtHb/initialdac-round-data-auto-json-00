@@ -482,9 +482,14 @@
     return [...pairs.values()];
   }
   function teamSuggestions(records, query, excludeId) {
-    const normalized = query.normalize("NFKC").trim().toLowerCase();
+    const normalized = normalizeSearchText(query);
     return normalized ? opponentTeams(records, excludeId).filter(pair =>
-      pair.team.normalize("NFKC").toLowerCase().includes(normalized)) : [];
+      normalizeSearchText(pair.team).includes(normalized)) : [];
+  }
+  function normalizeSearchText(value) {
+    return String(value ?? "").normalize("NFKC").toLowerCase()
+      .replace(/[\u3041-\u3096]/g, ch => String.fromCharCode(ch.charCodeAt(0) + 0x60))
+      .replace(/\s+/g, "");
   }
   function vehicleOptions(settings, labels = settings.catalog?.common.vehicles.map(vehicle => vehicle.label) || settings.cars) {
     const dividers = new Map((settings.catalog?.common.vehicleDividers || []).map(divider =>
@@ -610,7 +615,7 @@
     }
     return next;
   }
-  const api = { validate, withoutCardNumbers, readBundle, readMasters, masterTypesForFiles, readSelectedMasters, readDailyUpdate, readTimingMasters, masterCardDiffs, mergeMasters, merge, choices, label, roundCourseRows, selectedCard, selectedRound, applyCard, suggestContext, warnings, profiles, cardInfo, updateProfiles, updateOnlineEnabled, updateCardTeam, updateCardSlots, registerCard, registerTeam, registerList, opponentTeams, teamSuggestions, vehicleOptions, vehicleGroups, normalizeStars, formatStars, compactGarages, cleanOpponentLists };
+  const api = { validate, withoutCardNumbers, readBundle, readMasters, masterTypesForFiles, readSelectedMasters, readDailyUpdate, readTimingMasters, masterCardDiffs, mergeMasters, merge, choices, label, roundCourseRows, selectedCard, selectedRound, applyCard, suggestContext, warnings, profiles, cardInfo, updateProfiles, updateOnlineEnabled, updateCardTeam, updateCardSlots, registerCard, registerTeam, registerList, opponentTeams, teamSuggestions, normalizeSearchText, vehicleOptions, vehicleGroups, normalizeStars, formatStars, compactGarages, cleanOpponentLists };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RecordCatalog = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

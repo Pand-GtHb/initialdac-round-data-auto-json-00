@@ -19,9 +19,11 @@ const utils = context.ViewerUtils;
 test("normalize preserves Japanese search normalization", () => {
   assert.equal(
     utils.normalize("  AbC\u3000\u3042\u3044\u3046 123  "),
-    "\uff41\uff42\uff43\u30a2\u30a4\u30a6\uff11\uff12\uff13"
+    "abc\u30a2\u30a4\u30a6" + "123"
   );
   assert.equal(utils.normalize(null), "");
+  assert.equal(utils.normalize("ＡＢＣ ｶﾞ １２３"), utils.normalize("abc が 123"));
+  assert.equal(utils.normalize("ひらがな"), utils.normalize("ヒラガナ"));
 });
 
 test("normalizePlayerName preserves NFKC name normalization", () => {
@@ -92,6 +94,6 @@ test("browser entry loads utility globals before the application", () => {
   );
   assert.equal(
     context.importedNormalizeResult,
-    "\uff41\uff42\uff43"
+    "abc"
   );
 });

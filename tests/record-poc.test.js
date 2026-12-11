@@ -1,6 +1,98 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
 const M = require("../record-poc/model.js");
+
+function viewerPasteFixture(values, confirmation) {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf("  async function applyPastedText(");
+  const end = source.indexOf('  $("entryForm").onsubmit', start);
+  assert.ok(start >= 0 && end > start);
+  const elements = new Map();
+  const writes = [];
+  let confirmations = 0;
+  const state = {
+    draft: M.newDraft(), paste: "", playerSearch: "", records: [],
+    settings: { shopAliases: {} }
+  };
+  Object.assign(state.draft.values, values);
+  const context = vm.createContext({
+    M, state, structuredClone, Date,
+    $: id => {
+      if (!elements.has(id)) elements.set(id, { textContent: "" });
+      return elements.get(id);
+    },
+    persist: async next => { writes.push(structuredClone(next || context.state)); },
+    confirmViewerDraft: async () => { confirmations++; return confirmation; },
+    confirmDraftReplacement: () => true,
+    updateSaveWarning() {}, rememberDraftApplication() {}, renderDraft() {}, renderSuggestions() {}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  return { context, writes, confirmations: () => confirmations };
+}
+
+test("Viewer replacement cancellation preserves unsaved draft and pending text", async () => {
+  for (const text of ["新しい相手", "★★★★\t新しい相手\t東京都\t新しい店"]) {
+    const f = viewerPasteFixture({ opponent: "前の相手" }, false);
+    const before = structuredClone(f.context.state);
+    assert.equal(await f.context.applyPastedText(text, new Date(), "request"), false);
+    assert.equal(f.confirmations(), 1);
+    assert.deepEqual(f.context.state, before);
+    assert.equal(f.writes.length, 0);
+  }
+  const pending = viewerPasteFixture({}, false);
+  pending.context.state.paste = "未処理の貼付";
+  pending.context.state.playerSearch = "検索途中";
+  const before = structuredClone(pending.context.state);
+  assert.equal(await pending.context.applyPastedText("新しい相手", new Date(), "request"), false);
+  assert.deepEqual(pending.context.state, before);
+  assert.equal(pending.writes.length, 0);
+});
+
+test("Viewer confirmation requires a compatible acknowledgement before showing the prompt", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf("  async function confirmViewerDraft(");
+  const end = source.indexOf("  function scheduleViewerDay(", start);
+  assert.ok(start >= 0 && end > start);
+  const messages = [];
+  let timeout, prompts = 0;
+  const context = vm.createContext({
+    viewerConfirmation: null,
+    setTimeout: callback => { timeout = callback; return 1; },
+    clearTimeout() {},
+    postViewer: message => messages.push(message),
+    confirm: () => { prompts++; return false; }
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const declined = context.confirmViewerDraft("supported");
+  assert.equal(messages[0].type, "confirm-wait");
+  assert.equal(prompts, 0);
+  context.viewerConfirmation.resolve(true);
+  assert.equal(await declined, false);
+  assert.equal(prompts, 1);
+  assert.equal(messages[1].type, "confirm-done");
+  assert.equal(context.viewerConfirmation, null);
+  const incompatible = context.confirmViewerDraft("old-viewer");
+  timeout();
+  await assert.rejects(incompatible, /Viewerを最新版に更新/);
+  assert.equal(prompts, 1);
+  assert.equal(context.viewerConfirmation, null);
+});
+
+test("Viewer replacement applies only after confirmation and skips confirmation for an empty draft", async () => {
+  const text = "★★★★\t新しい相手\t東京都\t新しい店";
+  const active = viewerPasteFixture({ opponent: "前の相手", note: "未保存のメモ" }, true);
+  assert.equal(await active.context.applyPastedText(text, new Date(), "request"), true);
+  assert.equal(active.confirmations(), 1);
+  assert.equal(active.context.state.draft.values.opponent, "新しい相手");
+  assert.equal(active.context.state.draft.values.note, "");
+  const empty = viewerPasteFixture({ card: "A", myRank: "ルビー", opponentRank: "ルビー" }, false);
+  assert.equal(await empty.context.applyPastedText(text, new Date(), "request"), true);
+  assert.equal(empty.confirmations(), 0);
+  assert.equal(empty.context.state.draft.values.opponent, "新しい相手");
+});
 
 test("Viewer snapshot includes only identifiable saved matches in the current JST game day", () => {
   const saved = (name, date, time, card, extra = {}) => ({
@@ -21,7 +113,7 @@ test("Viewer snapshot includes only identifiable saved matches in the current JS
   assert.equal(snapshot.day, "2026-12-06");
   assert.equal(snapshot.myRankKey, "R4");
   assert.deepEqual(Object.keys(snapshot), ["day", "myRankKey", "matches"]);
-  assert.deepEqual(snapshot.matches.map(item => item.name), ["開始", "別カード", "時刻なし"]);
+  assert.deepEqual(snapshot.matches.map(item => item.name), ["開始", "別カード", "時刻なし", "不明"]);
   assert.deepEqual(snapshot.matches[0], {
     name: "開始", shop: "新店", rank: "PRIDE", rankKey: "P_C", pridePoint: "500", area: "東京都",
     at: Date.parse("2026-12-06T04:00:00+09:00")
@@ -57,7 +149,7 @@ test("Viewer snapshot identifies saved players by name and home shop together", 
   const snapshot = M.viewerSnapshot(records, { myRank: "", myStars: "" }, {},
     Date.parse("2026-12-07T13:00:00+09:00"));
   assert.deepEqual(snapshot.matches.map(({ name, shop }) => [name, shop]),
-    [["同名", "店舗Ａ"], ["同名", "店舗Ｂ"]]);
+    [["同名", "店舗Ａ"], ["同名", "店舗Ｂ"], ["名前のみ", ""]]);
 });
 
 test("Viewer snapshot excludes Excel-generated unknown-player placeholders", () => {
@@ -367,7 +459,9 @@ test("record search includes both notes and preserves matches across fields", ()
   const r = record({ opponent: "ＡＢＣ", homeShop: "Shop", team: "TEAM", nameNote: "ｶﾞｷﾞ", note: "Memo MEMO" });
   assert.deepEqual(M.recordSearchMatches(r, "abc shop"), { opponent: [[0, 3]], homeShop: [[0, 4]] });
   assert.deepEqual(M.recordSearchMatches(r, "ガ"), { nameNote: [[0, 1]] });
-  assert.deepEqual(M.recordSearchMatches(r, "memo"), { note: [[0, 4], [5, 9]] });
+  assert.deepEqual(M.recordSearchMatches(r, "が"), { nameNote: [[0, 1]] });
+  assert.deepEqual(M.recordSearchMatches(r, "が ぎ"), { nameNote: [[0, 2]] });
+  assert.deepEqual(M.recordSearchMatches(r, "memo"), { note: [[0, 4], [4, 8]] });
   assert.equal(M.recordSearchMatches(r, "missing"), null);
   assert.deepEqual(M.recordSearchMatches(r, ""), {});
 });
@@ -466,7 +560,7 @@ test("search highlighting maps normalized matches back to original characters", 
   assert.deepEqual(M.searchHighlightParts("前ｶﾞｷﾞ後", [[1, 3]]), [
     { text: "前", matched: false }, { text: "ｶﾞｷﾞ", matched: true }, { text: "後", matched: false }
   ]);
-  assert.deepEqual(M.searchHighlightParts("ＡBC memo", [[0, 3], [4, 8]]), [
+  assert.deepEqual(M.searchHighlightParts("ＡBC memo", [[0, 3], [3, 7]]), [
     { text: "ＡBC", matched: true }, { text: " ", matched: false }, { text: "memo", matched: true }
   ]);
   assert.deepEqual(M.searchHighlightParts("ﬁ", [[1, 2]]), [{ text: "ﬁ", matched: true }]);
@@ -911,6 +1005,9 @@ test("one-character player search distinguishes shops, resolves aliases, and use
   assert.equal(results.length, 2);
   assert.ok(results.includes(latest.values));
   assert.ok(results.includes(other.values));
+  const kana = record({ opponent: "ガレージ" });
+  assert.equal(M.playerSuggestions([kana], "が れーじ", {})[0], kana.values);
+  assert.equal(M.playerSuggestions([kana], "ｶﾞﾚｰｼﾞ", {})[0], kana.values);
   assert.equal(M.playerSuggestions([old], "A", aliases, old.id).length, 0);
   assert.equal(old.values.team, "旧チーム");
 });

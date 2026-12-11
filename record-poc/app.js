@@ -28,6 +28,7 @@
   const viewerOrigin = new URL(viewerUrl).origin;
   const viewerChannel = "dac-record-viewer-v1";
   let viewerReady = false, viewerDayTimer = null, viewerSyncTimer = null, viewerLoadTimer = null, viewerSyncId = 0;
+  let viewerConfirmation = null;
   const selectedSections = Object.fromEntries(Object.entries(sectionTabs).map(([id, sections]) => [id, sections[0][0]]));
   let activeTab = "entry";
   let slotCatalog, slotCard;
@@ -174,6 +175,25 @@
   }
   function postViewer(message) {
     $("viewerFrame").contentWindow.postMessage({ channel: viewerChannel, ...message }, viewerOrigin);
+  }
+  async function confirmViewerDraft(id) {
+    let timer;
+    const ready = new Promise(resolve => {
+      viewerConfirmation = { id, resolve };
+      timer = setTimeout(() => resolve(false), 5000);
+    });
+    try {
+      postViewer({ type: "confirm-wait", id });
+      if (!await ready) throw new Error("Viewerが上書き確認に対応していません。Viewerを最新版に更新してから再送してください。");
+      try {
+        return confirm("未保存の対戦情報があります。新しい相手情報で置き換えますか？\n「キャンセル」を選ぶと、現在の入力を保持します。");
+      } finally {
+        postViewer({ type: "confirm-done", id });
+      }
+    } finally {
+      clearTimeout(timer);
+      viewerConfirmation = null;
+    }
   }
   function scheduleViewerDay() {
     clearTimeout(viewerDayTimer);
@@ -629,7 +649,7 @@
     const candidates = isPlayer
       ? M.playerSuggestions(state.records, query, state.settings.shopAliases, state.draft.id)
       : C.teamSuggestions(state.records, query, state.draft.id);
-    if (!isPlayer && noTeam.normalize("NFKC").includes(query.trim().normalize("NFKC")) &&
+    if (!isPlayer && M.normalizeSearchText(noTeam).includes(M.normalizeSearchText(query)) &&
         !candidates.some(candidate => candidate.team === noTeam)) {
       candidates.unshift({ team: noTeam, teamShop: "" });
     }
@@ -961,9 +981,9 @@
     $("roundCourses").append(period, rows.length ? courses : document.createTextNode("対象コースはありません。"));
   }
   function renderOpponentTeams() {
-    const query = $("opponentTeamSearch").value.normalize("NFKC").toLowerCase();
+    const query = M.normalizeSearchText($("opponentTeamSearch").value);
     const pairs = M.summarizeTeams(state.records, state.settings.shopAliases).filter(pair =>
-      `${pair.team} ${pair.teamShop}`.normalize("NFKC").toLowerCase().includes(query));
+      M.normalizeSearchText(`${pair.team} ${pair.teamShop}`).includes(query));
     const number = value => value.toLocaleString("ja-JP");
     const members = pair => {
       const details = document.createElement("details");
@@ -1578,19 +1598,41 @@
     }
     function cardTable(parent, rows) {
       const entries = rows.flatMap(card => [
-        { card: card.name, label: "合計", stats: card },
+        { card: card.name, label: "合計", stats: card, total: true },
         ...card.ranks.map(rank => ({ card: card.name,
           label: [rank.name || "ランク未入力", C.formatStars(rank.stars)].filter(Boolean).join(" "), stats: rank }))
       ]);
       const table = settingsTable(entries.map(entry => [
-        entry.label === "合計" ? entry.card || "未入力" : "", entry.label, number(entry.stats.wins), number(entry.stats.total),
+        entry.total ? entry.card || "未入力" : "", entry.label, number(entry.stats.wins), number(entry.stats.total),
         winRateNode(entry.stats.wins, entry.stats.total, rate(entry.stats)), number(entry.stats.unknown)
       ]), ["カード", "自ランク・★／PRIDE", "勝数", "戦数", "勝率", "未入力"]);
       table.classList.add("summary-table");
-      Array.from(table.tBodies[0].rows).forEach((row, index) => {
+      const tableRows = Array.from(table.tBodies[0].rows);
+      tableRows.forEach((row, index) => {
         const color = cardColor(cards, entries[index].card);
         if (color) row.dataset.cardColor = color;
-        row.classList.toggle("summary-rank-row", entries[index].label !== "合計");
+        row.classList.toggle("summary-rank-row", !entries[index].total);
+        row.classList.toggle("summary-card-total", !!entries[index].total);
+        if (!entries[index].total) {
+          row.hidden = true;
+          return;
+        }
+        const rankRows = [];
+        for (let i = index + 1; i < entries.length && !entries[i].total; i++) rankRows.push(tableRows[i]);
+        if (!rankRows.length) return;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "summary-rank-toggle";
+        button.setAttribute("aria-expanded", "false");
+        button.setAttribute("aria-label", `${entries[index].card || "未入力"}の自ランク別内訳`);
+        button.textContent = "▶ 合計";
+        button.onclick = () => {
+          const open = button.getAttribute("aria-expanded") !== "true";
+          button.setAttribute("aria-expanded", String(open));
+          button.textContent = `${open ? "▼" : "▶"} 合計`;
+          rankRows.forEach(rankRow => { rankRow.hidden = !open; });
+        };
+        row.cells[1].replaceChildren(button);
       });
       const wrapper = document.createElement("div");
       wrapper.className = "summary-table-scroll";
@@ -1926,6 +1968,10 @@
   window.addEventListener("message", event => {
     if (event.origin !== viewerOrigin || event.source !== $("viewerFrame").contentWindow ||
         !event.data || event.data.channel !== viewerChannel) return;
+    if (event.data.type === "confirm-ready" && viewerConfirmation?.id === event.data.id) {
+      viewerConfirmation.resolve(true);
+      return;
+    }
     if (event.data.type === "ready") {
       viewerReady = true;
       clearTimeout(viewerLoadTimer);
@@ -1958,7 +2004,7 @@
     let answered = false;
     void run(async () => {
       try {
-        const applied = await applyPastedText(event.data.text, new Date(), true);
+        const applied = await applyPastedText(event.data.text, new Date(), id);
         if (applied) {
           showTab("entry");
           showSection("entry", "battle");
@@ -2093,7 +2139,9 @@
       await applyPastedText(read.text, startedAt);
     });
   };
-  async function applyPastedText(text, startedAt, fromViewer = false) {
+  async function applyPastedText(text, startedAt, viewerRequestId = null) {
+    if (viewerRequestId && M.hasMatchDraft(state.draft, state.paste, state.playerSearch) &&
+        !await confirmViewerDraft(viewerRequestId)) return false;
     const before = structuredClone(state);
     $("saveEntry").textContent = "この対戦を保存";
     state.paste = text;
@@ -2112,7 +2160,7 @@
         next.draft.values = M.applyUnknownPlayer(next.draft.values, name);
         next.draft.status = "pending";
       }
-      if (!fromViewer && !confirmDraftReplacement(state.draft.values, next.draft.values)) {
+      if (!viewerRequestId && !confirmDraftReplacement(state.draft.values, next.draft.values)) {
         updateSaveWarning();
         return false;
       }
@@ -2129,7 +2177,7 @@
     }
     const applied = M.applyPasteWithHistory(state.draft.values, text,
       state.records, state.settings.shopAliases, state.draft.id);
-    if (!fromViewer && !confirmDraftReplacement(state.draft.values, applied.values)) {
+    if (!viewerRequestId && !confirmDraftReplacement(state.draft.values, applied.values)) {
       updateSaveWarning();
       return false;
     }
@@ -2143,7 +2191,7 @@
     rememberDraftApplication(before);
     renderDraft();
     if (!applied.matched) renderSuggestions("opponent");
-    $("pasteInfo").textContent = applied.matched
+    $("pasteInfo").textContent = viewerRequestId ? "" : applied.matched
       ? "4列と前回情報を反映・保存しました。"
       : "4列を反映・保存しました。一致する過去記録がありません。所属店舗を確認するか、相手候補を選んでください。";
     return true;
@@ -2278,10 +2326,10 @@
     historyOpponentToggle.setAttribute("aria-expanded", String(open));
   }
   function renderHistoryOpponentOptions() {
-    const query = historyOpponentSearch.value.trim().normalize("NFKC").toLowerCase();
+    const query = M.normalizeSearchText(historyOpponentSearch.value);
     const names = Array.from(historyOpponentFilter.options).slice(1)
       .map(option => option.value)
-      .filter(name => name.normalize("NFKC").toLowerCase().includes(query));
+      .filter(name => M.normalizeSearchText(name).includes(query));
     historyOpponentOptions.replaceChildren();
     for (const name of ["", ...names]) {
       const option = document.createElement("button");

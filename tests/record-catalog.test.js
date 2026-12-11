@@ -334,6 +334,12 @@ test("one-character team search normalizes width and preserves distinct team-sto
     { team: "ＡＢＣ", teamShop: "NEW SHOP" }, { team: "ＡＢＣ", teamShop: "OLD SHOP" }
   ]);
   assert.deepEqual(C.teamSuggestions(records, "ａ", "4"), C.teamSuggestions(records, "a"));
+  assert.deepEqual(C.teamSuggestions([record("5", "ガレージ", "店舗", "2026-11-05")], "が れーじ"), [
+    { team: "ガレージ", teamShop: "店舗" }
+  ]);
+  assert.deepEqual(C.teamSuggestions([record("5", "ガレージ", "店舗", "2026-11-05")], "ｶﾞﾚｰｼﾞ"), [
+    { team: "ガレージ", teamShop: "店舗" }
+  ]);
   assert.deepEqual(C.teamSuggestions(records, ""), []);
   assert.deepEqual(C.teamSuggestions(records, " "), []);
   assert.deepEqual(C.teamSuggestions(records, "not-found"), []);

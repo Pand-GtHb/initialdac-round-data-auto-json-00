@@ -71,7 +71,7 @@
     if (source.meta?.schemaVersion !== 1) invalid("meta.schemaVersion must be 1");
     if (typeof source.meta.version !== "string" || !source.meta.version.trim()) invalid("meta.version is required");
     const defaults = {
-      viewerDefaults: { filterMinutes: 15, myRankKey: "R7" },
+      viewerDefaults: { filterMinutes: 120, myRankKey: "R7" },
       historical: {
         reliabilityK: HISTORICAL_RELIABILITY_K,
         candidateCountAlpha: HISTORICAL_CANDIDATE_COUNT_ALPHA,
@@ -566,7 +566,8 @@
         continue;
       }
 
-      const area = player?.__recordOnly ? "" : String(player?.area ?? "");
+      const area = String(player?.area ?? "");
+      if (player?.__recordOnly && !area) continue;
       overallByArea[area] = Number(overallByArea[area] ?? 0) + 1;
 
       if (!bucketByArea[bucket]) {
@@ -619,8 +620,8 @@
     const area = String(player?.area ?? "");
     const bucket = getMatchingSlotBucketKey(getPlayerRankKey(player));
 
-    const areaTotalCount = player?.__recordOnly ? 0 : Number(context?.overallByArea?.[area] ?? 0);
-    const areaBucketCount = player?.__recordOnly ? 0 : Number(context?.bucketByArea?.[bucket]?.[area] ?? 0);
+    const areaTotalCount = player?.__recordOnly && !area ? 0 : Number(context?.overallByArea?.[area] ?? 0);
+    const areaBucketCount = player?.__recordOnly && !area ? 0 : Number(context?.bucketByArea?.[bucket]?.[area] ?? 0);
     const bucketTotal = Number(context?.bucketTotals?.[bucket] ?? 0);
 
     const bucketDensity = Math.sqrt(
@@ -635,7 +636,7 @@
       ? bucketTotal / (bucketTotal + smoothingSampleSize)
       : 0;
 
-    const areaDensity = player?.__recordOnly ? 0 : clamp(
+    const areaDensity = player?.__recordOnly && !area ? 0 : clamp(
       bucketTrust * bucketDensity + (1 - bucketTrust) * totalDensity,
       0,
       1
