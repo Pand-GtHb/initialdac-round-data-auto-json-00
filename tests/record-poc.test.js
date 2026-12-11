@@ -81,6 +81,44 @@ test("Viewer confirmation requires a compatible acknowledgement before showing t
   assert.equal(context.viewerConfirmation, null);
 });
 
+test("Viewer replacement prompt follows navigation to the battle entry section", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf('  window.addEventListener("message", event => {');
+  const end = source.indexOf('  document.addEventListener("visibilitychange"', start);
+  assert.ok(start >= 0 && end > start);
+  const actions = [];
+  const frameWindow = {};
+  let onMessage, operation;
+  const context = vm.createContext({
+    viewerOrigin: "https://viewer.example",
+    viewerChannel: "viewer-channel",
+    busy: false,
+    resetComplete: false,
+    state: {},
+    window: {
+      addEventListener: (type, callback) => { if (type === "message") onMessage = callback; },
+      scrollTo: () => actions.push("scroll")
+    },
+    document: { addEventListener() {} },
+    $: id => id === "viewerFrame" ? { contentWindow: frameWindow } : { textContent: "" },
+    run: callback => { operation = callback(); return operation; },
+    showTab: tab => actions.push(`tab:${tab}`),
+    showSection: (tab, section) => actions.push(`section:${tab}:${section}`),
+    applyPastedText: async () => { actions.push("prompt"); return false; },
+    postViewer: message => actions.push(message.type)
+  });
+  vm.runInContext(source.slice(start, end), context);
+  onMessage({
+    origin: "https://viewer.example",
+    source: frameWindow,
+    data: { channel: "viewer-channel", type: "apply", id: "request", text: "新しい相手" }
+  });
+  await operation;
+  assert.deepEqual(actions.slice(0, 4), [
+    "tab:entry", "section:entry:battle", "scroll", "prompt"
+  ]);
+});
+
 test("Viewer replacement applies only after confirmation and skips confirmation for an empty draft", async () => {
   const text = "★★★★\t新しい相手\t東京都\t新しい店";
   const active = viewerPasteFixture({ opponent: "前の相手", note: "未保存のメモ" }, true);

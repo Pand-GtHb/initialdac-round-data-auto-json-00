@@ -2004,12 +2004,10 @@
     let answered = false;
     void run(async () => {
       try {
+        showTab("entry");
+        showSection("entry", "battle");
+        window.scrollTo(0, 0);
         const applied = await applyPastedText(event.data.text, new Date(), id);
-        if (applied) {
-          showTab("entry");
-          showSection("entry", "battle");
-          window.scrollTo(0, 0);
-        }
         postViewer({ type: "result", id, ok: applied, message: applied
           ? `${$("pasteInfo").textContent} 対戦はまだ保存されていません。` : "反映をキャンセルしました。" });
         answered = true;
