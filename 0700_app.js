@@ -2446,6 +2446,7 @@ function buildRecordIntegration(snapshot, players, areas, now = Date.now()) {
       ...player,
       name: match.name, shopname: shop,
       area: areaKeys.get(match.area) ?? "",
+      __homeArea: player?.area ?? "",
       updateDate: new Date(match.at + 9 * 60 * 60 * 1000).toISOString().slice(0, 19).replace("T", " "),
       onlineBattleRankId: ruby ? RUBY_ID : "",
       starCnt: ruby ? Number(match.rankKey.slice(1)) : 0,

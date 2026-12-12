@@ -120,9 +120,10 @@
     const needle = normalizeSearchText(query);
     if (!needle) return [];
     const seen = new Set();
-    return [...records].reverse().sort((a, b) => b.values.date.localeCompare(a.values.date) ||
+    return [...records].reverse().filter(record =>
+      record.id !== excludeId && normalizeSearchText(record.values.opponent).includes(needle)
+    ).sort((a, b) => matchDateTime(b, aliases).localeCompare(matchDateTime(a, aliases)) ||
       (b.updatedAt || "").localeCompare(a.updatedAt || "")).filter(record => {
-      if (record.id === excludeId || !normalizeSearchText(record.values.opponent).includes(needle)) return false;
       const key = JSON.stringify([normalizeName(record.values.opponent), shopKey(record.values.homeShop, aliases)]);
       if (seen.has(key)) return false;
       seen.add(key);

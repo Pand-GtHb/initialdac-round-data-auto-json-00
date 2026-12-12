@@ -40,7 +40,7 @@ test('record integration derives Pink, area history and missing candidates from 
   const match = (name, shop, at, area, rankKey, pridePoint = '') =>
     ({ name, shop, at, area, rankKey, pridePoint });
   const players = [
-    { name: '公開相手', shopname: '所属店' },
+    { name: '公開相手', shopname: '所属店', area: '24' },
     { name: '曖昧', shopname: '同店' },
     { name: '曖昧', shopname: '同店' }
   ];
@@ -64,6 +64,10 @@ test('record integration derives Pink, area history and missing candidates from 
   const recorded = result.candidates.find(player => player.name === '非公開相手');
   assert.equal(recorded.pridePoint, '510');
   assert.equal(recorded.area, '12');
+  assert.equal(recorded.__homeArea, '');
+  const integrated = result.candidates.find(player => player.name === '公開相手');
+  assert.equal(integrated.area, '12');
+  assert.equal(integrated.__homeArea, '24');
   assert.equal(ViewerApp.parseDateJST(recorded.updateDate).getTime(), latest);
   assert.equal(ViewerDomain.getPlayerRankKey(recorded), 'P_C');
   assert.ok(result.overrideKeys.has(publicKey));

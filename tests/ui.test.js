@@ -156,6 +156,30 @@ test("player rows display and copy names and shops containing HTML and quotes li
   ]);
 });
 
+test("recorded player sends known Viewer affiliation, not the battle area", () => {
+  const context = createUIContext();
+  context.getAreaDisplayName = area => ({ 12: "東京都", 24: "大阪府" })[area] || "";
+  context.isCopiedPlayer = () => false;
+  context.isMatchingCandidateByCopyPhase = () => false;
+  const player = {
+    name: "相手", shopname: "所属店", __recordOnly: true, __homeArea: "24", area: "12",
+    onlineBattleRankId: context.ViewerDomain.RUBY_ID, starCnt: 4
+  };
+  const handler = context.ViewerUI.buildPlayerRowHTML(player).match(/onclick="([^"]*)"/)[1]
+    .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  let sent;
+  context.event = {};
+  context.handlePlayerAction = (_event, text) => { sent = text; };
+  vm.runInContext(handler, context);
+  assert.equal(sent, "★★★★\t相手\t大阪府\t所属店");
+  assert.match(context.ViewerUI.buildPlayerRowHTML(player), /対戦：東京都/);
+  player.__homeArea = "";
+  const unknown = context.ViewerUI.buildPlayerRowHTML(player).match(/onclick="([^"]*)"/)[1]
+    .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  vm.runInContext(unknown, context);
+  assert.equal(sent, "★★★★\t相手\t\t所属店");
+});
+
 test("buildFilterGroupHTML generates expected checkbox labels", () => {
   const context = createUIContext();
   const { buildFilterGroupHTML } = context.ViewerUI;

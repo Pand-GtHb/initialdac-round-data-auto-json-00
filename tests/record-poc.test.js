@@ -640,6 +640,16 @@ test("Viewer paste maps precisely to E-H and rejects multiple players", () => {
     opponentStars: "★★", opponent: "ABC", homeArea: "東京都", homeShop: "GiGO○○"
   });
 
+  test("Viewer four-column data keeps a store outside the Recorder master with or without history", () => {
+    const values = M.newDraft().values;
+    const text = "★★\t相手\t東京都\tマスター外の店舗";
+    for (const records of [[], [record({ opponent: "相手", homeShop: "マスター外の店舗" })]]) {
+      const result = M.applyPasteWithHistory(values, text, records, {});
+      assert.equal(result.values.homeArea, "東京都");
+      assert.equal(result.values.homeShop, "マスター外の店舗");
+    }
+  });
+
   assert.throws(() => M.parsePaste("a\tb\tc\td\na\tb\tc\td"));
   assert.throws(() => M.parsePaste("a\tb\tc"));
   assert.equal(M.parsePaste("1\tABC\t\t").homeShop, "");
@@ -1048,6 +1058,145 @@ test("one-character player search distinguishes shops, resolves aliases, and use
   assert.equal(M.playerSuggestions([kana], "ｶﾞﾚｰｼﾞ", {})[0], kana.values);
   assert.equal(M.playerSuggestions([old], "A", aliases, old.id).length, 0);
   assert.equal(old.values.team, "旧チーム");
+});
+
+test("player suggestions use the latest battle time rather than the last edit time", () => {
+  const earlier = { ...record({ date: "2026-12-10", team: "旧チーム" }),
+    opponentConfirmedAt: "2026-12-10T10:00:00+09:00", updatedAt: "2026-12-12T00:00:00Z" };
+  const later = { ...record({ date: "2026-12-10", team: "新チーム" }),
+    opponentConfirmedAt: "2026-12-10T12:00:00+09:00", updatedAt: "2026-12-10T00:00:00Z" };
+  assert.equal(M.playerSuggestions([earlier, later], "ABC", {})[0].team, "新チーム");
+  assert.equal(M.playerSuggestions([earlier, later], "ABC", {}, later.id)[0].team, "旧チーム");
+});
+
+test("card slot picker selects garage and manufacturer-grouped vehicles by ID", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf("  function openCardVehiclePicker(");
+  const end = source.indexOf("  function settingsTable(", start);
+  assert.ok(start >= 0 && end > start);
+  const vehicles = [
+    { id: "garage", label: "登録車" }, { id: "toyota", label: "トヨタ車" },
+    { id: "initiald", label: "頭文字車" }, { id: "unknown", label: "未分類車" }
+  ];
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      value: "", children: [], hidden: false, disabled: false, textContent: "",
+      get childElementCount() { return this.children.length; },
+      replaceChildren(...children) { this.children = children; },
+      showModal() { this.open = true; }, close() { this.open = false; }
+    });
+    return elements.get(id);
+  };
+  let selected;
+  const context = vm.createContext({
+    slotCard: { garage: [{ vehicleId: "garage" }] },
+    slotCatalog: { common: { vehicles } },
+    slotVehicleIds: ["garage", "", ""],
+    state: { settings: {} },
+    C: { vehicleGroups: () => [
+      { manufacturer: "TOYOTA", values: ["トヨタ車"] },
+      { manufacturer: "頭文字D", values: ["頭文字車"] }
+    ] },
+    document: {
+      createElement: tag => ({
+        tagName: tag, textContent: "", children: [], attributes: {},
+        classList: { toggle() {} },
+        setAttribute(name, value) { this.attributes[name] = value; },
+        append(...children) { this.children.push(...children); }
+      })
+    },
+    $: element,
+    renderCardSlotValues: value => { selected = Array.from(value); }
+  });
+  vm.runInContext(source.slice(start, end), context);
+  context.openCardVehiclePicker(0);
+  const garage = element("garageSlotVehicles").children;
+  assert.deepEqual(garage.map(button => button.textContent), ["未登録", "登録車"]);
+  assert.equal(garage[1].attributes["aria-current"], "true");
+  assert.equal(element("allSlotVehicles").children.length, 0);
+  element("otherSlotVehicles").open = true;
+  element("otherSlotVehicles").ontoggle();
+  const manufacturers = element("allSlotVehicles").children;
+  assert.deepEqual(manufacturers.map(group => group.children[0].textContent),
+    ["TOYOTA", "頭文字D", "メーカー未分類"]);
+  assert.equal(manufacturers[1].tagName, "details");
+  assert.equal(manufacturers[1].children[1].textContent, "頭文字車");
+  manufacturers[1].children[1].onclick();
+  assert.deepEqual(selected, ["initiald", "", ""]);
+  context.openCardVehiclePicker(0);
+  assert.equal(element("allSlotVehicles").children.length, 3);
+  element("garageSlotVehicles").children[0].onclick();
+  assert.deepEqual(selected, ["", "", ""]);
+});
+
+test("battle entry shows latest saved notes as placeholders and highlights empty requested fields", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf("  function renderHistory() {");
+  const end = source.indexOf("    const at = M.hasCurrentOpponentTime", start);
+  const highlighted = source.match(/  const highlightedFields = \[[\s\S]*?\];/);
+  assert.ok(start >= 0 && end > start && highlighted);
+  const older = { ...record({ date: "2026-12-10", nameNote: "古いCN", note: "古いメモ" }),
+    opponentConfirmedAt: "2026-12-10T10:00:00+09:00" };
+  const latest = { ...record({ date: "2026-12-10", nameNote: "前回CN", note: "" }),
+    opponentConfirmedAt: "2026-12-10T12:00:00+09:00" };
+  const draft = record({ date: "2026-12-11", nameNote: "今回入力", team: "現在のチーム" });
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      value: id === "field-nameNote" ? "今回入力" : "",
+      placeholder: "",
+      getAttribute() { return "false"; },
+      classList: { toggle(name, enabled) { this[name] = enabled; } }
+    });
+    return elements.get(id);
+  };
+  const context = vm.createContext({
+    M,
+    state: { records: [older, latest, draft], draft, settings: { shopAliases: {} } },
+    $: element,
+    renderCatalogWarnings() {}
+  });
+  vm.runInContext(highlighted[0] + "\n" + source.slice(start, end) + "\n  }", context);
+  context.renderHistory();
+  assert.equal(element("field-nameNote").placeholder, "前回：前回CN");
+  assert.equal(element("field-note").placeholder, "");
+  assert.equal(element("field-nameNote").value, "今回入力");
+  assert.equal(context.state.draft.values.note, "");
+  assert.equal(element("field-opponent").classList["needs-entry"], false);
+  assert.equal(element("field-car").classList["needs-entry"], undefined);
+  assert.equal(element("field-opponentCar").classList["needs-entry"], true);
+  context.state.draft.values.opponentCar = "車種";
+  context.state.draft.values.homeShop = "";
+  context.renderHistory();
+  assert.equal(element("field-opponentCar").classList["needs-entry"], false);
+  assert.equal(element("field-nameNote").placeholder, "");
+});
+
+test("battle history indents the empty message but not the results table", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf('    $("history").classList.toggle("history-empty"');
+  const end = source.indexOf("  function updateColumnFilter(", start);
+  assert.ok(start >= 0 && end > start);
+  const history = {
+    classList: { toggle(_name, enabled) { history.empty = enabled; } },
+    replaceChildren() { this.content = null; },
+    append(content) { this.content = content; }
+  };
+  const table = {};
+  const context = vm.createContext({
+    records: [], saved: {}, $: () => history,
+    document: { createTextNode: text => text },
+    recordsTable: () => table
+  });
+  vm.runInContext("function renderHistoryResult() {\n" + source.slice(start, end), context);
+  context.renderHistoryResult();
+  assert.equal(history.empty, true);
+  assert.equal(history.content, "該当する過去対戦はありません。");
+  context.records.push({});
+  context.renderHistoryResult();
+  assert.equal(history.empty, false);
+  assert.equal(history.content, table);
 });
 
 test("team search combines past records and settings, deduplicates normalized names", () => {

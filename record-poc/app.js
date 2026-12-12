@@ -62,6 +62,8 @@
   const conditionIcons = { choice: "☝️", night: "🌙", random: "🔀" };
   const lists = { card: "cards", season: "seasons", course: "courses", car: "cars", opponentCar: "cars", team: "teams", teamShop: "teamShops", round: "rounds" };
   const dropdowns = ["season", "round", "card", "myRank", "opponentRank", "battleShop", "homeShop", "teamShop", "course", "car", "opponentCar", "behavior"];
+  const highlightedFields = ["date", "card", "opponent", "opponentRank", "opponentStars",
+    "team", "opponentCar", "battleArea", "battleShop"];
   const noTeam = "（チーム無所属）";
   const settingLabels = { seasons: "シーズン", rounds: "ラウンド", cards: "カード", courses: "コース", cars: "車種", teams: "チーム", teamShops: "チーム所属店舗" };
   function report(error) {
@@ -663,9 +665,16 @@
     for (const candidate of candidates) {
       const button = document.createElement("button");
       button.type = "button";
-      button.textContent = isPlayer
-        ? `${candidate.opponent} / ${candidate.homeArea || "所属エリア不明"} / ${candidate.homeShop || "所属店不明"}`
-        : candidate.team === noTeam ? noTeam : `${candidate.team} / ${candidate.teamShop || "所属店舗未入力"}`;
+      if (isPlayer) {
+        const identity = document.createElement("span");
+        identity.textContent = `${candidate.opponent} / ${candidate.homeArea || "所属エリア不明"} / ${candidate.homeShop || "所属店不明"}`;
+        const team = document.createElement("span");
+        team.className = "suggestion-team";
+        team.textContent = `チーム：${candidate.team || "未入力"}`;
+        button.append(identity, team);
+      } else {
+        button.textContent = candidate.team === noTeam ? noTeam : `${candidate.team} / ${candidate.teamShop || "所属店舗未入力"}`;
+      }
       button.onclick = () => {
         const before = structuredClone(state);
         if (isPlayer) {
@@ -890,13 +899,32 @@
     $("garageSlotVehicles").replaceChildren(choose({ id: "", label: "未登録" }),
       ...[...garageIds].map(id => choose(byId.get(id))));
     const other = $("allSlotVehicles");
+    const otherSection = $("otherSlotVehicles");
+    otherSection.hidden = !vehicles.some(vehicle => !garageIds.has(vehicle.id));
     other.replaceChildren();
-    $("otherSlotVehicles").hidden = garageIds.size === vehicles.length;
     const renderOtherVehicles = () => {
-      if (!$("otherSlotVehicles").open || other.childElementCount) return;
-      for (const vehicle of vehicles) if (!garageIds.has(vehicle.id)) other.append(choose(vehicle));
+      if (!otherSection.open || other.childElementCount) return;
+      const groups = C.vehicleGroups(state.settings).map(group => {
+        const labels = new Set(group.values);
+        return { manufacturer: group.manufacturer,
+          vehicles: vehicles.filter(vehicle => !garageIds.has(vehicle.id) && labels.has(vehicle.label)) };
+      }).filter(group => group.vehicles.length);
+      const groupedIds = new Set(groups.flatMap(group => group.vehicles.map(vehicle => vehicle.id)));
+      const remaining = vehicles.filter(vehicle => !garageIds.has(vehicle.id) && !groupedIds.has(vehicle.id));
+      if (remaining.length) {
+        let unclassified = groups.find(group => group.manufacturer === null);
+        if (!unclassified) groups.push(unclassified = { manufacturer: null, vehicles: [] });
+        unclassified.vehicles.push(...remaining);
+      }
+      other.replaceChildren(...groups.map(group => {
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = group.manufacturer || "メーカー未分類";
+        details.append(summary, ...group.vehicles.map(choose));
+        return details;
+      }));
     };
-    $("otherSlotVehicles").ontoggle = renderOtherVehicles;
+    otherSection.ontoggle = renderOtherVehicles;
     renderOtherVehicles();
     picker.showModal();
     picker.scrollTop = 0;
@@ -1474,9 +1502,22 @@
   }
   function renderHistory() {
     renderCatalogWarnings();
+    for (const key of highlightedFields) {
+      const empty = !state.draft.values[key].trim();
+      $(`field-${key}`).classList.toggle("needs-entry", empty);
+      $(`manual-${key}`)?.classList.toggle("needs-entry", empty);
+    }
     $("primaryFields").classList.toggle("current-win", $("field-win").getAttribute("aria-pressed") === "true");
     const history = M.findHistory(state.records, state.draft.values, state.settings.shopAliases);
     const records = history.filter(record => record.id !== state.draft.id);
+    const saved = M.savedOpponentStats(state.records, state.draft.values, state.settings.shopAliases, history);
+    const previous = saved.latestMatch?.id === state.draft.id
+      ? M.savedOpponentStats(state.records, state.draft.values, state.settings.shopAliases, records).latestMatch
+      : saved.latestMatch;
+    for (const key of ["nameNote", "note"]) {
+      const note = previous?.values[key] || "";
+      $(`field-${key}`).placeholder = note ? `前回：${note}` : "";
+    }
     const at = M.hasCurrentOpponentTime(state.draft, state.settings.shopAliases)
       ? state.draft.opponentConfirmedAt : "";
     $("opponentTimeInfo").hidden = !state.draft.values.opponent.trim();
@@ -1491,7 +1532,6 @@
     const brakeFlash = [behavior, C.label(state.settings, "behavior", behavior)]
       .some(text => text.normalize("NFKC").includes("ブレフラ"));
     for (const id of ["field-behavior", "manual-behavior"]) $(id).classList.toggle("brake-flash", brakeFlash);
-    const saved = M.savedOpponentStats(state.records, state.draft.values, state.settings.shopAliases, history);
     const identityReady = state.draft.values.opponent.trim() && state.draft.values.homeShop.trim();
     const resultNode = (count, matches, unit, unknown = 0) => {
       const text = `${count.toLocaleString("ja-JP")}${unit} / ${matches.toLocaleString("ja-JP")}戦` +
@@ -1537,6 +1577,7 @@
         ? resultNode(courseStats.wins, courseStats.matches, "勝", courseStats.unknown) : "相手名と所属店を選択してください"),
       resultRow("選択率", identityReady
         ? resultNode(saved.choice.choices, saved.choice.matches, "回") : "相手名と所属店を選択してください"));
+    $("history").classList.toggle("history-empty", !records.length);
     $("history").replaceChildren();
     $("history").append(records.length ? recordsTable(records.slice(0, 10), "current", { savedStats: saved })
       : document.createTextNode("該当する過去対戦はありません。"));

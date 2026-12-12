@@ -229,7 +229,7 @@ function buildPlayerRowHTML(
 
   const areaName =
     getAreaDisplayName(p.area);
-  const copiedArea = p.__recordOnly ? "" : areaName;
+  const copiedArea = p.__recordOnly ? getAreaDisplayName(p.__homeArea ?? "") : areaName;
 
   const isPinkManaged =
     isCopiedPlayer(p);
