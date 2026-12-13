@@ -1138,9 +1138,11 @@ test("battle entry shows latest saved notes as placeholders and highlights empty
   assert.ok(start >= 0 && end > start && highlighted);
   const older = { ...record({ date: "2026-12-10", nameNote: "古いCN", note: "古いメモ" }),
     opponentConfirmedAt: "2026-12-10T10:00:00+09:00" };
-  const latest = { ...record({ date: "2026-12-10", nameNote: "前回CN", note: "" }),
+  const middle = { ...record({ date: "2026-12-10", nameNote: "マスターのCN", note: "" }),
+    id: "excel-datano:1", opponentConfirmedAt: "2026-12-10T11:00:00+09:00" };
+  const latest = { ...record({ date: "2026-12-10", nameNote: "前回CN", note: "前回のメモ" }),
     opponentConfirmedAt: "2026-12-10T12:00:00+09:00" };
-  const draft = record({ date: "2026-12-11", nameNote: "今回入力", team: "現在のチーム" });
+  const draft = record({ date: "2026-12-11", nameNote: "今回入力", note: "編集中のメモ", team: "現在のチーム" });
   const elements = new Map();
   const element = id => {
     if (!elements.has(id)) elements.set(id, {
@@ -1153,18 +1155,43 @@ test("battle entry shows latest saved notes as placeholders and highlights empty
   };
   const context = vm.createContext({
     M,
-    state: { records: [older, latest, draft], draft, settings: { shopAliases: {} } },
+    state: { records: [middle, older, latest, draft], draft, settings: { shopAliases: {} } },
     $: element,
     renderCatalogWarnings() {}
   });
   vm.runInContext(highlighted[0] + "\n" + source.slice(start, end) + "\n  }", context);
   context.renderHistory();
-  assert.equal(element("field-nameNote").placeholder, "前回：前回CN");
-  assert.equal(element("field-note").placeholder, "");
+  assert.equal(element("field-nameNote").placeholder, "過去：前回CN");
+  assert.equal(element("field-note").placeholder, "前回：前回のメモ");
   assert.equal(element("field-nameNote").value, "今回入力");
-  assert.equal(context.state.draft.values.note, "");
+  assert.equal(context.state.draft.values.note, "編集中のメモ");
+  context.state.records = [middle, older, latest];
+  context.renderHistory();
+  assert.equal(element("field-nameNote").placeholder, "過去：前回CN");
+  assert.equal(element("field-note").placeholder, "前回：前回のメモ");
+  context.state.records.push(draft);
+  latest.values.nameNote = "";
+  context.renderHistory();
+  assert.equal(element("field-nameNote").placeholder, "過去：マスターのCN");
+  context.state.records = [middle, older, latest];
+  context.renderHistory();
+  assert.equal(element("field-nameNote").placeholder, "過去：マスターのCN");
+  context.state.records.push(draft);
+  middle.values.nameNote = "";
+  context.renderHistory();
+  assert.equal(element("field-nameNote").placeholder, "過去：古いCN");
+  assert.equal(element("field-nameNote").value, "今回入力");
+  assert.equal(element("field-note").placeholder, "前回：前回のメモ");
+  older.values.nameNote = "";
+  context.renderHistory();
+  assert.equal(element("field-nameNote").placeholder, "");
   assert.equal(element("field-opponent").classList["needs-entry"], false);
   assert.equal(element("field-car").classList["needs-entry"], undefined);
+  assert.equal(element("field-opponentCar").classList["needs-entry"], true);
+  assert.equal(element("opponentManufacturer").classList["needs-entry"], true);
+  element("opponentManufacturer").value = "manufacturer:TOYOTA";
+  context.renderHistory();
+  assert.equal(element("opponentManufacturer").classList["needs-entry"], false);
   assert.equal(element("field-opponentCar").classList["needs-entry"], true);
   context.state.draft.values.opponentCar = "車種";
   context.state.draft.values.homeShop = "";

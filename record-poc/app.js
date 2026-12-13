@@ -1507,17 +1507,33 @@
       $(`field-${key}`).classList.toggle("needs-entry", empty);
       $(`manual-${key}`)?.classList.toggle("needs-entry", empty);
     }
+    $("opponentManufacturer").classList.toggle("needs-entry", !$("opponentManufacturer").value);
     $("primaryFields").classList.toggle("current-win", $("field-win").getAttribute("aria-pressed") === "true");
     const history = M.findHistory(state.records, state.draft.values, state.settings.shopAliases);
     const records = history.filter(record => record.id !== state.draft.id);
     const saved = M.savedOpponentStats(state.records, state.draft.values, state.settings.shopAliases, history);
-    const previous = saved.latestMatch?.id === state.draft.id
-      ? M.savedOpponentStats(state.records, state.draft.values, state.settings.shopAliases, records).latestMatch
-      : saved.latestMatch;
-    for (const key of ["nameNote", "note"]) {
-      const note = previous?.values[key] || "";
-      $(`field-${key}`).placeholder = note ? `前回：${note}` : "";
+    const editingLatest = saved.latestMatch?.id === state.draft.id;
+    let previous = editingLatest ? null : saved.latestMatch;
+    let cnNote = previous?.values.nameNote || "";
+    if (editingLatest || !cnNote.trim()) {
+      let previousAt = "", latestCnAt = "";
+      for (const record of records) {
+        const hasCnNote = Boolean(record.values.nameNote.trim());
+        if (!editingLatest && !hasCnNote) continue;
+        const at = M.matchDateTime(record, state.settings.shopAliases);
+        if (editingLatest && at > previousAt) {
+          previousAt = at;
+          previous = record;
+        }
+        if (hasCnNote && at > latestCnAt) {
+          latestCnAt = at;
+          cnNote = record.values.nameNote;
+        }
+      }
     }
+    $("field-nameNote").placeholder = cnNote.trim() ? `過去：${cnNote}` : "";
+    const note = previous?.values.note || "";
+    $("field-note").placeholder = note ? `前回：${note}` : "";
     const at = M.hasCurrentOpponentTime(state.draft, state.settings.shopAliases)
       ? state.draft.opponentConfirmedAt : "";
     $("opponentTimeInfo").hidden = !state.draft.values.opponent.trim();
