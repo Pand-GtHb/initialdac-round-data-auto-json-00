@@ -104,6 +104,34 @@ test("course attributes accept legacy missing values and reject malformed classi
   assert.throws(() => C.mergeMasters(settings(), C.readMasters(masterFiles(source))), /コースの分類/);
 });
 
+test("official course and vehicle links survive master import and reject unsafe or mismatched URLs", () => {
+  const source = catalog();
+  source.common.courses[0].officialUrl = "https://initiald.sega.jp/inidac/course/#/0";
+  source.common.vehicles[0].officialUrl = "https://initiald.sega.jp/inidac/car/#/0";
+  source.common.courses[1].officialUrl = null;
+  const loaded = C.mergeMasters(settings(), C.readMasters(masterFiles(source)));
+  assert.equal(loaded.catalog.common.courses[0].officialUrl, source.common.courses[0].officialUrl);
+  assert.equal(loaded.catalog.common.vehicles[0].officialUrl, source.common.vehicles[0].officialUrl);
+  assert.equal(loaded.catalog.common.courses[1].officialUrl, null);
+  for (const invalid of ["javascript:alert(1)", "https://evil.example/inidac/course/#/0",
+    "https://initiald.sega.jp/inidac/car/#/0", 42]) {
+    source.common.courses[0].officialUrl = invalid;
+    assert.throws(() => C.mergeMasters(settings(), C.readMasters(masterFiles(source))), /コースの公式リンク/);
+  }
+  source.common.courses[0].officialUrl = null;
+  source.common.vehicles[0].officialUrl = "https://initiald.sega.jp/inidac/course/#/0";
+  assert.throws(() => C.mergeMasters(settings(), C.readMasters(masterFiles(source))), /車種の公式リンク/);
+});
+
+test("round course rows can preserve each course identity and its own link", () => {
+  const courses = [
+    { id: "a", label: "秋名：下", officialUrl: "https://initiald.sega.jp/inidac/course/#/12" },
+    { id: "b", label: "秋名：上", officialUrl: null }
+  ];
+  assert.deepEqual(C.roundCourseRows(courses, ["a", "b"], course => course), [[courses[0], courses[1]]]);
+  assert.deepEqual(C.roundCourseRows(courses, ["b"], course => course), [[courses[1], ""]]);
+});
+
 test("eight masters import together and individual updates preserve unrelated settings", () => {
   const files = masterFiles(), initial = structuredClone(M.defaultSettings);
   const all = C.readMasters(files);
@@ -118,6 +146,22 @@ test("eight masters import together and individual updates preserve unrelated se
   assert.deepEqual(updated.catalog.personal, before.catalog.personal);
   assert.deepEqual(updated.catalog.common.vehicles, before.catalog.common.vehicles);
   assert.deepEqual(loaded, before);
+});
+
+test("master imports preserve store order and the distinct replacement and merge rules", () => {
+  const source = catalog();
+  source.common.areas.push({ id: "a2", label: "OTHER" }, { id: "a3", label: "EMPTY" });
+  source.common.stores.push(
+    { id: "s2", label: "SHOP2", areaId: "a2" },
+    { id: "s3", label: "SHOP1", areaId: "a1" },
+    { id: "s4", label: "SHOP3", areaId: "a1" }
+  );
+  const initial = structuredClone(M.defaultSettings);
+  initial.shopsByArea = { TWN: ["LOCAL"] };
+  const replaced = C.mergeMasters(initial, C.readMasters(masterFiles(source)));
+  assert.deepEqual(replaced.shopsByArea, { TWN: ["SHOP1", "SHOP1", "SHOP3"], OTHER: ["SHOP2"], EMPTY: [] });
+  const merged = C.merge(initial, source);
+  assert.deepEqual(merged.shopsByArea, { TWN: ["LOCAL", "SHOP1", "SHOP3"], OTHER: ["SHOP2"], EMPTY: [] });
 });
 
 test("daily and timing update groups accept only their designated master files", () => {

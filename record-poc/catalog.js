@@ -2,6 +2,9 @@
   "use strict";
   function invalid(message) { throw new Error(`設定マスターが不正です：${message}`); }
   function text(value) { return typeof value === "string"; }
+  const courseUrl = /^https:\/\/initiald\.sega\.jp\/inidac\/course\/#\/[0-9]+$/;
+  const vehicleUrl = /^https:\/\/initiald\.sega\.jp\/inidac\/car\/#\/[0-9]+$/;
+  function officialUrl(value, pattern) { return text(value) && pattern.test(value); }
   function normalizeStars(value) {
     return /^[★ ]+$/.test(value) ? value.replace(/ /g, "") : value;
   }
@@ -64,6 +67,8 @@
     }
     if (c.courses.some(course => typeof course.selectable !== "boolean")) invalid("コースの選択可否");
     if (c.courses.some(course => course.courseAttribute != null && !text(course.courseAttribute))) invalid("コースの分類");
+    if (c.courses.some(course => course.officialUrl != null && !officialUrl(course.officialUrl, courseUrl))) invalid("コースの公式リンク");
+    if (c.vehicles.some(vehicle => vehicle.officialUrl != null && !officialUrl(vehicle.officialUrl, vehicleUrl))) invalid("車種の公式リンク");
     if (c.stores.some(store => !areas.has(store.areaId))) invalid("店舗のエリア参照");
     for (const round of c.rounds) {
       if (!seasons.has(round.seasonId) || !text(round.roundLabel) ||
@@ -199,6 +204,14 @@
       return JSON.stringify(app) === JSON.stringify(excel) ? [] : [{ id: card.id, app, excel }];
     });
   }
+  function storesByArea(stores) {
+    const groups = new Map();
+    for (const store of stores) {
+      if (!groups.has(store.areaId)) groups.set(store.areaId, []);
+      groups.get(store.areaId).push(store.label);
+    }
+    return groups;
+  }
   function mergeMasters(settings, masters) {
     if (!settings.catalog && Object.keys(masters).length !== 8) {
       invalid("初回は８種類すべて、または従来の設定リストを取り込んでください");
@@ -235,8 +248,8 @@
     result.cars = next.common.vehicles.map(vehicle => vehicle.label);
     result.seasons = next.common.seasons.map(season => season.label);
     result.rounds = [...next.common.roundLabels];
-    result.shopsByArea = Object.fromEntries(next.common.areas.map(area => [area.label,
-      next.common.stores.filter(store => store.areaId === area.id).map(store => store.label)]));
+    const shops = storesByArea(next.common.stores);
+    result.shopsByArea = Object.fromEntries(next.common.areas.map(area => [area.label, shops.get(area.id) || []]));
     result.catalog = withoutCardNumbers(next);
     return compactGarages(result);
   }
@@ -284,9 +297,10 @@
     union("seasons", c.seasons.map(season => season.label));
     union("rounds", c.roundLabels);
     result.shopsByArea = structuredClone(result.shopsByArea || {});
+    const shops = storesByArea(c.stores);
     for (const area of c.areas) {
       result.shopsByArea[area.label] = [...new Set([...(result.shopsByArea[area.label] || []),
-        ...c.stores.filter(store => store.areaId === area.id).map(store => store.label)])];
+        ...(shops.get(area.id) || [])])];
     }
     result.catalog = validate(withoutCardNumbers(next));
     return compactGarages(result);
@@ -328,20 +342,21 @@
     const item = settings.catalog.common.behaviorCodes.find(item => item.code === value);
     return item ? `${item.label}（${value}）` : `未定義コード：${value}`;
   }
-  function roundCourseRows(courses, ids) {
-    const labels = new Map(courses.map(course => [course.id, course.label]));
+  function roundCourseRows(courses, ids, format = course => formatCourseLabel(course.label)) {
+    const courseById = new Map(courses.map(course => [course.id, course]));
     const groups = new Map();
     for (const id of ids) {
-      const label = labels.get(id);
-      if (!label) continue;
+      const course = courseById.get(id);
+      if (!course?.label) continue;
+      const label = course.label;
       const separator = label.search(/[：:]/);
       const name = separator < 0 ? label : label.slice(0, separator).trim();
       if (!groups.has(name)) groups.set(name, []);
-      groups.get(name).push(label);
+      groups.get(name).push(course);
     }
-    return [...groups.values()].flatMap(labels => {
+    return [...groups.values()].flatMap(items => {
       const rows = [];
-      for (let i = 0; i < labels.length; i += 2) rows.push([formatCourseLabel(labels[i]), formatCourseLabel(labels[i + 1] || "")]);
+      for (let i = 0; i < items.length; i += 2) rows.push([format(items[i]), items[i + 1] ? format(items[i + 1]) : ""]);
       return rows;
     });
   }

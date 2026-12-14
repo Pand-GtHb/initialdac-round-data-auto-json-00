@@ -724,6 +724,41 @@ test('record send logs one correlated result and ignores untrusted or duplicate 
   assert.equal(sends[0].text, undefined);
 });
 
+test('card changes return the embedded Viewer to rank without generating candidates', () => {
+  const { app, context, records, errors } = createLoadedDataApp();
+  const listeners = {};
+  const historyStates = [];
+  const parent = { postMessage() {} };
+  context.history = { replaceState: state => historyStates.push(state) };
+  context.window = { parent, addEventListener: (type, callback) => { listeners[type] = callback; } };
+  app.setupRecordBridge();
+  const day = ViewerPersistence.buildDailyKey(new Date(), 540);
+  const payload = { day: `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`,
+    myRankKey: 'R6', matches: [] };
+  const receive = (data, origin = 'https://pand-gthb.github.io') =>
+    listeners.message({ origin, source: parent, data: { channel: 'dac-record-viewer-v1', ...data } });
+  receive({ type: 'snapshot', id: '1', payload });
+  app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
+  const candidateCount = records.filter(record => record.e === 'candidate').length;
+  receive({ type: 'snapshot', id: '2', payload, cardChanged: true }, 'https://example.invalid');
+  assert.equal(app.State.currentView, app.STATE.MATCHING);
+  receive({ type: 'snapshot', id: '3', payload, cardChanged: true });
+  assert.equal(app.State.currentView, app.STATE.SUMMARY);
+  assert.equal(app.State.summaryMode, 'rank');
+  assert.equal(records.filter(record => record.e === 'candidate').length, candidateCount);
+  assert.equal(historyStates.at(-1).summaryMode, 'rank');
+  app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
+  receive({ type: 'snapshot', id: 'same-card', payload, cardChanged: false });
+  assert.equal(app.State.currentView, app.STATE.MATCHING);
+  const changedPayload = { ...payload, myRankKey: 'R7' };
+  const before = records.filter(record => record.e === 'candidate').length;
+  receive({ type: 'snapshot', id: '4', payload: changedPayload, cardChanged: true });
+  assert.equal(app.State.currentView, app.STATE.SUMMARY);
+  assert.equal(app.State.myRankKey, 'R7');
+  assert.equal(records.filter(record => record.e === 'candidate').length, before);
+  assert.deepEqual(errors, []);
+});
+
 test('Copy does not record copy history, a match, or a Pink target', async () => {
   const { app, records, clipboard, errors } = createLoadedDataApp();
   const { State } = app;

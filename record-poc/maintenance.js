@@ -1,7 +1,7 @@
 (function (root) {
   "use strict";
-  const version = "005";
-  const currentCache = "dac-record-poc-v183";
+  const version = "006";
+  const currentCache = "dac-record-poc-v187";
   const isAppCache = name => /^dac-record-poc-v\d+$/.test(name);
   async function cacheNames() {
     if (!root.caches) throw new Error("このブラウザではアプリ用キャッシュを確認できません。");

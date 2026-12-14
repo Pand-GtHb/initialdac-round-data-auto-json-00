@@ -4,6 +4,70 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const M = require("../record-poc/model.js");
+const C = require("../record-poc/catalog.js");
+
+test("round course names link to official pages only when a link is present", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf("  function renderRoundCourses() {");
+  const end = source.indexOf("  function renderOpponentTeams()", start);
+  assert.ok(start >= 0 && end > start);
+  function node(tag) {
+    return {
+      tag, children: [], attributes: {}, textContent: "",
+      append(...children) { this.children.push(...children); },
+      replaceChildren(...children) { this.children = children; },
+      setAttribute(key, value) { this.attributes[key] = value; },
+      createTBody() { const body = node("tbody"); this.append(body); return body; },
+      insertRow() { const row = node("tr"); this.append(row); return row; },
+      insertCell() { const cell = node("td"); this.append(cell); return cell; }
+    };
+  }
+  const target = node("div"), selector = { value: "round" };
+  const courses = [
+    { id: "a", label: "秋名：下り", officialUrl: "https://initiald.sega.jp/inidac/course/#/12" },
+    { id: "b", label: "秋名：上り" }
+  ];
+  const context = vm.createContext({
+    C,
+    state: { settings: { catalog: { common: { courses, rounds: [{
+      id: "round", startDate: "2026-01-01", endDate: "2026-01-31", courseIds: ["a", "b"]
+    }] } } } },
+    $: id => id === "roundSelector" ? selector : target,
+    document: { createElement: node, createTextNode: text => ({ text }) }
+  });
+  vm.runInContext(source.slice(start, end), context);
+  context.renderRoundCourses();
+  const cells = target.children[1].children[0].children[0].children;
+  const link = cells[0].children[0];
+  assert.equal(link.tag, "a");
+  assert.equal(link.textContent, "秋名：下");
+  assert.equal(link.href, courses[0].officialUrl);
+  assert.equal(link.target, "_blank");
+  assert.equal(link.rel, "noopener noreferrer");
+  assert.equal(cells[1].textContent, "秋名：上");
+  assert.deepEqual(cells[1].children, []);
+});
+
+test("Viewer snapshots signal card switches without sending card names", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf("  function sendViewerSnapshot(snapshot) {");
+  const end = source.indexOf("  function loadViewer()", start);
+  assert.ok(start >= 0 && end > start);
+  const messages = [];
+  const context = vm.createContext({
+    viewerReady: true, viewerCard: null, viewerSyncId: 0, viewerSyncTimer: null, resetComplete: false,
+    M: { viewerSnapshot: () => ({ myRankKey: "R6", matches: [] }) },
+    postViewer: message => messages.push(message),
+    clearTimeout() {}, setTimeout: () => 1, scheduleViewerDay() {}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const snapshot = card => ({ records: [], draft: { values: { card } }, settings: { shopAliases: {} } });
+  context.sendViewerSnapshot(snapshot("架空カードA"));
+  context.sendViewerSnapshot(snapshot("架空カードA"));
+  context.sendViewerSnapshot(snapshot("架空カードB"));
+  assert.deepEqual(messages.map(message => message.cardChanged), [false, false, true]);
+  assert.ok(messages.every(message => !JSON.stringify(message).includes("架空カード")));
+});
 
 function viewerPasteFixture(values, confirmation) {
   const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");

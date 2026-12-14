@@ -111,6 +111,7 @@ fieldset { padding: 0; border: 0; min-width: 0; }
 .round-course-selectors select { min-width: 0; padding-inline: 3px; }
 .round-course-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
 .round-course-table td { padding: 2px 6px 2px 0; overflow-wrap: anywhere; }
+.round-course-table a { color: #075e9c; }
 .session-fields > div, #primaryFields > div { min-width: 0; }
 .session-fields label { grid-template-columns: minmax(0, 3.5rem) minmax(0, 1fr); gap: 3px; align-items: start; }
 #roundFields > div:first-child label { grid-template-columns: minmax(0, 2.5rem) minmax(0, 1fr); }
@@ -422,6 +423,7 @@ details > details { padding-left: .5rem; border-left: 2px solid #d5e2dc; }
 [data-theme="dark"] .primary, [data-theme="dark"] nav button[aria-pressed="true"] { background: #14634c; }
 [data-theme="dark"] .header-row #themeToggle { background: #f8fbf9; color: #172f29; }
 [data-theme="dark"] .hint { color: #c4d9ce; }
+[data-theme="dark"] .round-course-table a { color: #99cfff; }
 [data-theme="dark"] .battle-row-affiliation { background: #193744; border-color: #82aebd; }
 [data-theme="dark"] input::placeholder, [data-theme="dark"] textarea::placeholder { color: #adc5b9; opacity: 1; }
 [data-theme="dark"] .settings-table th, [data-theme="dark"] .records-table th { background: #2b443a; }

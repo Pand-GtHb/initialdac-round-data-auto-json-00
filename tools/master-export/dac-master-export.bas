@@ -55,6 +55,27 @@ Private Function CellText(ByVal cell As Range) As String
     CellText = TextValue(cell.Value2, cell.Parent.Name & "!" & cell.Address(False, False))
 End Function
 
+Private Function OfficialLink(ByVal cell As Range, ByVal kind As String, _
+                              Optional ByVal allowNote As Boolean = False) As Variant
+    Dim link As Hyperlink, address As String, fragment As String, pattern As Object
+    If cell.Hyperlinks.Count = 0 Then
+        If Not allowNote And Len(CellText(cell)) > 0 Then
+            Fail "公式情報のハイパーリンクがありません: " & Source(cell.Parent, cell)
+        End If
+        OfficialLink = Null
+        Exit Function
+    End If
+    If cell.Hyperlinks.Count <> 1 Then Fail "公式情報のリンクが複数あります: " & Source(cell.Parent, cell)
+    Set link = cell.Hyperlinks(1)
+    address = link.Address
+    fragment = link.SubAddress
+    If Len(fragment) > 0 Then address = address & "#" & fragment
+    Set pattern = CreateObject("VBScript.RegExp")
+    pattern.Pattern = "^https://initiald\.sega\.jp/inidac/" & kind & "/#/[0-9]+$"
+    If Not pattern.Test(address) Then Fail "公式情報のリンクが不正です: " & Source(cell.Parent, cell)
+    OfficialLink = address
+End Function
+
 Private Function OptionalText(ByVal value As String) As Variant
     If Len(value) = 0 Then OptionalText = Null Else OptionalText = value
 End Function
@@ -171,29 +192,10 @@ Private Sub AssertNoMissing(ByVal index As Object, ByVal label As String)
     Fail label & "に削除または改名の可能性があります（" & CStr(index.Count) & "件）。IDの対応を確認してください。" & examples
 End Sub
 
-Private Function LastRow(ByVal sheet As Worksheet, ByVal column As Long, ByVal minimum As Long) As Long
-    LastRow = sheet.Cells(sheet.Rows.Count, column).End(xlUp).Row
-    If LastRow < minimum Then LastRow = minimum
-    If LastRow > 10000 Then Fail sheet.Name & "の対象範囲が大きすぎます。"
-End Function
-
 Private Sub UniqueAdd(ByVal seen As Object, ByVal key As String, ByVal label As String)
     If Len(key) = 0 Or seen.Exists(key) Then Fail label & "の値が空か重複しています"
     seen.Add key, True
 End Sub
-
-Private Function TextList(ByVal sheet As Worksheet, ByVal column As Long, ByVal start As Long) As Collection
-    Dim result As New Collection, seen As Object, r As Long, value As String
-    Set seen = Dict()
-    For r = start To LastRow(sheet, column, start)
-        value = CellText(sheet.Cells(r, column))
-        If Len(value) > 0 And Not seen.Exists(value) Then
-            seen.Add value, True
-            result.Add value
-        End If
-    Next r
-    Set TextList = result
-End Function
 
 Private Function TableTextList(ByVal sheet As Worksheet, ByVal tableName As String, ByVal column As Long) As Collection
     Dim table As ListObject, result As New Collection, seen As Object, cell As Range, value As String
@@ -227,7 +229,7 @@ Private Function ManufacturerName(ByVal value As String) As String
     ManufacturerName = Trim$(Mid$(value, 5, Len(value) - 8))
 End Function
 
-Private Function ReadUtf8(ByVal path As String) As String
+Public Function ReadUtf8(ByVal path As String) As String
     Dim stream As Object
     Set stream = CreateObject("ADODB.Stream")
     stream.Type = 2
@@ -238,7 +240,7 @@ Private Function ReadUtf8(ByVal path As String) As String
     stream.Close
 End Function
 
-Private Sub SaveAsciiJson(ByVal path As String, ByVal text As String)
+Public Sub SaveAsciiJson(ByVal path As String, ByVal text As String)
     Dim fso As Object, file As Object, temp As String, parsed As Object
     Dim saved As Boolean, message As String
     On Error GoTo Failed
@@ -315,7 +317,7 @@ Public Sub TEAM_Master出力()
     ExportOne "TEAM_Master"
 End Sub
 
-Private Function MasterTypes() As Variant
+Public Function MasterTypes() As Variant
     MasterTypes = Array("AREA_Master", "CAR_Master", "ROUND_Master", "STORE_Master", _
                         "TEAM_Master", "CARD_Master", "RANK_Master", "CORD_Master")
 End Function
@@ -335,7 +337,7 @@ Private Function MasterFileName(ByVal masterType As String) As String
     End Select
 End Function
 
-Private Function ExistingMasterPath(ByVal fso As Object, ByVal folder As String, _
+Public Function ExistingMasterPath(ByVal fso As Object, ByVal folder As String, _
                                     ByVal masterType As String) As String
     Dim path As String
     path = fso.BuildPath(folder, MasterFileName(masterType))
@@ -352,7 +354,7 @@ Private Function SelectJson(ByVal title As String) As String
     SelectJson = CStr(selected)
 End Function
 
-Private Function LoadMasterData(ByVal path As String, ByVal masterType As String) As Object
+Public Function LoadMasterData(ByVal path As String, ByVal masterType As String) As Object
     Dim root As Object, common As Object, personal As Object, data As Object, kind As String
     Set root = DacParseJson(ReadUtf8(path))
     kind = TextValue(Required(root, "kind"), "kind")
@@ -488,128 +490,128 @@ Private Function MakeMaster(ByVal wb As Workbook, ByVal masterType As String, _
     Set MakeMaster = root
 End Function
 
-Private Function MasterEnvelope(ByVal masterType As String, ByVal data As Object, _
-                                ByVal sourceWorkbook As String) As Object
-    Dim root As Object
-    Set root = Dict()
-    root.Add "kind", "dac-master"
-    root.Add "schemaVersion", 1
-    root.Add "masterType", masterType
-    root.Add "sourceWorkbook", sourceWorkbook
-    root.Add "extractedAtLocal", Format$(Now, "yyyy-mm-dd\Thh:nn:ss")
-    PutObject root, "data", data
-    Set MasterEnvelope = root
-End Function
-
 Private Sub CheckMasterUnchanged(ByVal wb As Workbook)
     If Not wb.Saved Or Application.CalculationState <> xlDone Then Fail "出力中にマスターが変更されました。保存してやり直してください。"
 End Sub
 
-Private Function SnapshotPath(ByVal fso As Object, ByVal baseline As String, _
-                              ByVal baselineKind As String, ByVal masterType As String) As String
-    Dim path As String
-    If baselineKind = "dac-settings-bundle" Then
-        SnapshotPath = baseline
-        Exit Function
-    End If
-    path = ExistingMasterPath(fso, fso.GetParentFolderName(baseline), masterType)
-    SnapshotPath = path
-End Function
+Public Sub ID管理初回移行()
+    Dim wb As Workbook, baseline As String, saving As Boolean
+    On Error GoTo Failed
+    Set wb = GetMaster()
+    baseline = SelectJson("初回移行する従来設定JSON、またはマスターフォルダー内のJSONを選択")
+    If Len(baseline) = 0 Then Exit Sub
+    saving = True
+    DacMigrateMasterIds wb, baseline
+    saving = False
+    MsgBox "ID管理情報をデータブックに保存しました。以後の出力に前回JSONは不要です。", vbInformation
+    Exit Sub
+Failed:
+    Dim message As String
+    message = Err.Description
+    If saving Then message = message & vbCrLf & _
+        "ID管理情報の保存は未完了の可能性があります。データブックを保存せず、状態を確認してください。"
+    MsgBox "初回移行できませんでした。" & vbCrLf & message, vbExclamation
+End Sub
 
-Private Function LoadSnapshot(ByVal fso As Object, ByVal baseline As String, _
-                              ByVal baselineKind As String, ByVal masterType As String) As Object
-    Set LoadSnapshot = LoadMasterData(SnapshotPath(fso, baseline, baselineKind, masterType), masterType)
-End Function
+Public Sub DacMigrateMasterIds(ByVal wb As Workbook, ByVal baseline As String)
+    Dim fso As Object, first As Object, state As Object
+    Dim dependencies As Object, old As Object, root As Object, data As Object
+    Dim kind As String, path As String, typ As Variant
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    Set first = DacParseJson(ReadUtf8(baseline))
+    kind = TextValue(Required(first, "kind"), "kind")
+    If kind <> "dac-master" And kind <> "dac-settings-bundle" Then Fail "対応していない移行元JSONです"
+    Set state = DacNewRegistry()
+    Set dependencies = Dict()
+    For Each typ In MasterTypes()
+        If CStr(typ) = "RANK_Master" Or CStr(typ) = "CORD_Master" Then
+            Set old = Dict()
+        Else
+            path = baseline
+            If kind = "dac-master" Then path = ExistingMasterPath(fso, fso.GetParentFolderName(baseline), CStr(typ))
+            Set old = LoadMasterData(path, CStr(typ))
+        End If
+        Set root = MakeMaster(wb, CStr(typ), old, dependencies)
+        Set data = Obj(root, "data", "Dictionary")
+        PutObject dependencies, CStr(typ), data
+        DacRegistrySet state, CStr(typ), data
+    Next typ
+    CheckMasterUnchanged wb
+    DacInitializeRegistry wb, state
+End Sub
 
-Private Function SnapshotText(ByVal fso As Object, ByVal baseline As String, _
-                              ByVal baselineKind As String, ByVal masterType As String, _
-                              ByVal data As Object) As String
-    Dim root As Object
-    If baselineKind = "dac-master" And masterType = "CARD_Master" Then
-        Set root = DacParseJson(ReadUtf8(SnapshotPath(fso, baseline, baselineKind, masterType)))
-        PutObject root, "data", data
-        SnapshotText = DacWriteJson(root)
-    ElseIf baselineKind = "dac-master" Then
-        SnapshotText = ReadUtf8(SnapshotPath(fso, baseline, baselineKind, masterType))
-    Else
-        SnapshotText = DacWriteJson(MasterEnvelope(masterType, data, "dac-settings-bundle"))
-    End If
-End Function
+Public Sub DacBuildSelectedMasters(ByVal wb As Workbook, ByVal selectedTypes As Object, _
+                                   ByVal state As Object, ByVal outputs As Object)
+    Dim dependencies As Object, old As Object, root As Object, data As Object, typ As Variant
+    Set dependencies = Dict()
+    For Each typ In MasterTypes()
+        Set data = DacRegistryData(state, CStr(typ))
+        PutObject dependencies, CStr(typ), data
+    Next typ
+    For Each typ In MasterTypes()
+        If selectedTypes.Exists(CStr(typ)) Then
+            Set old = dependencies(CStr(typ))
+            Set root = MakeMaster(wb, CStr(typ), old, dependencies)
+            Set data = Obj(root, "data", "Dictionary")
+            PutObject dependencies, CStr(typ), data
+            DacRegistrySet state, CStr(typ), data
+            outputs.Add CStr(typ), DacWriteJson(root)
+        End If
+    Next typ
+End Sub
 
 Private Sub ExportMasterGroup(ByVal groupName As String, ByVal selectedTypes As Object, _
                               ByVal includeOpponent As Boolean)
-    Dim wb As Workbook, fso As Object, first As Object, root As Object
-    Dim old As Object, data As Object, dependencies As Object, outputs As Object
-    Dim dialog As Object, baseline As String, baselineKind As String
-    Dim folder As String, target As String, staging As String, path As String
-    Dim typ As Variant, message As String, created As Boolean, opponentCount As Long
+    Dim wb As Workbook, fso As Object, state As Object, outputs As Object, dialog As Object
+    Dim folder As String, target As String, staging As String, path As String, expectedText As String
+    Dim typ As Variant, message As String, created As Boolean, saving As Boolean
+    Dim sequence As Long, opponentCount As Long
     On Error GoTo Failed
-
     Set wb = GetMaster()
-    baseline = SelectJson("前回のマスターファイル、または初回の設定JSONを選択")
-    If Len(baseline) = 0 Then Exit Sub
-    Set first = DacParseJson(ReadUtf8(baseline))
-    baselineKind = TextValue(Required(first, "kind"), "kind")
-    If baselineKind <> "dac-master" Then
-        Fail "日次・タイミング更新には、全マスター出力済みフォルダー内のJSONを選択してください。初回は全マスターを出力してください。"
-    End If
-
-    Set fso = CreateObject("Scripting.FileSystemObject")
-    Set dependencies = Dict()
+    Set state = DacLoadRegistry(wb, sequence)
+    expectedText = DacWriteJson(state)
     Set outputs = Dict()
-    For Each typ In MasterTypes()
-        Set data = LoadSnapshot(fso, baseline, baselineKind, CStr(typ))
-        If selectedTypes.Exists(CStr(typ)) Then
-            If CStr(typ) = "RANK_Master" Or CStr(typ) = "CORD_Master" Then
-                Set old = Dict()
-            Else
-                Set old = data
-            End If
-            Set root = MakeMaster(wb, CStr(typ), old, dependencies)
-            PutObject dependencies, CStr(typ), Obj(root, "data", "Dictionary")
-            outputs.Add CStr(typ), DacWriteJson(root)
-        Else
-            PutObject dependencies, CStr(typ), data
-            outputs.Add CStr(typ), SnapshotText(fso, baseline, baselineKind, CStr(typ), data)
-        End If
-    Next typ
+    DacBuildSelectedMasters wb, selectedTypes, state, outputs
     CheckMasterUnchanged wb
-
     Set dialog = Application.FileDialog(4)
     dialog.Title = groupName & "マスターを保存する親フォルダーを選択"
     If dialog.Show <> -1 Then Exit Sub
     folder = CStr(dialog.SelectedItems(1))
+    Set fso = CreateObject("Scripting.FileSystemObject")
     target = fso.BuildPath(folder, "DAC_" & groupName & "_" & Format$(Now, "yyyymmdd_hhnnss"))
     staging = target & ".partial"
     If fso.FolderExists(target) Or fso.FolderExists(staging) Then Fail "同名の出力フォルダーがあります: " & target
-
     CheckMasterUnchanged wb
     fso.CreateFolder staging
     created = True
-    For Each typ In MasterTypes()
+    For Each typ In outputs.Keys
         SaveAsciiJson fso.BuildPath(staging, MasterFileName(CStr(typ))), CStr(outputs(CStr(typ)))
     Next typ
-    If includeOpponent Then
+    If includeOpponent Then _
         opponentCount = OPPONENT_Master_ExportToPath(fso.BuildPath(staging, MasterFileName("OPPONENT_Master")))
-    End If
     CheckMasterUnchanged wb
+    saving = True
+    DacSaveRegistry wb, state, sequence, expectedText
+    saving = False
     fso.MoveFolder staging, target
     created = False
-    If includeOpponent Then
-        MsgBox groupName & "マスターを出力しました。" & vbCrLf & target & vbCrLf & _
-               "日次取込ではSTORE、TEAM、CARD、OPPONENT_Masterの４ファイルを選択してください。" & vbCrLf & _
-               "OPPONENT_Master: " & opponentCount & "件", vbInformation
-    Else
-        MsgBox groupName & "マスターを出力しました。" & vbCrLf & target & vbCrLf & _
-               "変更したマスターJSONだけをアプリで選択してください。", vbInformation
-    End If
+    MsgBox groupName & "マスターを出力しました。" & vbCrLf & target & vbCrLf & _
+           "選択した種類のみ出力しています。個人情報を含むファイルは公開しないでください。", vbInformation
     Exit Sub
 Failed:
     message = Err.Description
+    If saving Then message = message & vbCrLf & _
+        "ID管理情報の保存は未完了の可能性があります。データブックを保存せず、状態を確認してください。"
     If created Then
         On Error Resume Next
-        If fso.FolderExists(staging) Then fso.DeleteFolder staging, True
-        If Err.Number <> 0 Then message = message & vbCrLf & "一時フォルダーを削除できません: " & staging & " / " & Err.Description
+        For Each typ In outputs.Keys
+            path = fso.BuildPath(staging, MasterFileName(CStr(typ)))
+            If fso.FileExists(path) Then fso.DeleteFile path, True
+        Next typ
+        path = fso.BuildPath(staging, MasterFileName("OPPONENT_Master"))
+        If fso.FileExists(path) Then fso.DeleteFile path, True
+        If fso.FolderExists(staging) Then fso.DeleteFolder staging, False
+        If Err.Number <> 0 Then message = message & vbCrLf & "一時フォルダーを確認してください: " & staging & " / " & Err.Description
         On Error GoTo 0
     End If
     MsgBox groupName & "マスターを出力できませんでした。" & vbCrLf & message, vbExclamation
@@ -653,121 +655,62 @@ Failed:
     MsgBox "タイミングマスターを出力できませんでした。" & vbCrLf & Err.Description, vbExclamation
 End Sub
 
-Private Sub LoadDependency(ByVal dependencies As Object, ByVal masterType As String)
-    Dim path As String
-    path = SelectJson("参照先の " & masterType & " または従来の設定JSONを選択")
-    If Len(path) = 0 Then Fail "参照先 " & masterType & " の選択が中止されました"
-    PutObject dependencies, masterType, LoadMasterData(path, masterType)
-End Sub
-
 Private Sub ExportOne(ByVal masterType As String)
-    Dim wb As Workbook, old As Object, dependencies As Object, root As Object
-    Dim baseline As String, output As Variant, text As String
+    Dim wb As Workbook, state As Object, selected As Object, outputs As Object, fso As Object
+    Dim output As Variant, path As String, staging As String, expectedText As String, sequence As Long
+    Dim saving As Boolean, created As Boolean, message As String
     On Error GoTo Failed
     If masterType = "OPPONENT_Master" Then
         OPPONENT_Master_Export
         Exit Sub
     End If
     Set wb = GetMaster()
-    If masterType = "RANK_Master" Or masterType = "CORD_Master" Then
-        Set old = Dict()
-    Else
-        baseline = SelectJson(masterType & " の前回JSON、または初回の従来設定JSONを選択")
-        If Len(baseline) = 0 Then Exit Sub
-        Set old = LoadMasterData(baseline, masterType)
-    End If
-    Set dependencies = Dict()
-    Select Case masterType
-        Case "STORE_Master": LoadDependency dependencies, "AREA_Master"
-        Case "CARD_Master"
-            LoadDependency dependencies, "CAR_Master"
-            LoadDependency dependencies, "TEAM_Master"
-    End Select
-    Set root = MakeMaster(wb, masterType, old, dependencies)
-    text = DacWriteJson(root)
+    Set state = DacLoadRegistry(wb, sequence)
+    expectedText = DacWriteJson(state)
+    Set selected = Dict()
+    selected.Add masterType, True
+    Set outputs = Dict()
+    DacBuildSelectedMasters wb, selected, state, outputs
     CheckMasterUnchanged wb
     output = Application.GetSaveAsFilename(MasterFileName(masterType), "JSON ファイル (*.json), *.json")
     If VarType(output) = vbBoolean Then Exit Sub
+    path = CStr(output)
+    If LCase$(Right$(path, 5)) <> ".json" Then Fail "保存先の拡張子を .json にしてください"
+    Set fso = CreateObject("Scripting.FileSystemObject")
+    staging = Left$(path, Len(path) - 5) & ".registry-pending.json"
+    If fso.FileExists(path) Or fso.FileExists(staging) Then Fail "保存先または一時ファイルが既にあります: " & path
     CheckMasterUnchanged wb
-    SaveAsciiJson CStr(output), text
-    MsgBox masterType & " を出力しました。" & vbCrLf & CStr(output) & vbCrLf & _
+    SaveAsciiJson staging, CStr(outputs(masterType))
+    created = True
+    CheckMasterUnchanged wb
+    saving = True
+    DacSaveRegistry wb, state, sequence, expectedText
+    saving = False
+    fso.MoveFile staging, path
+    created = False
+    MsgBox masterType & " を出力しました。" & vbCrLf & path & vbCrLf & _
            "個人情報を含むファイルは公開しないでください。", vbInformation
     Exit Sub
 Failed:
-    MsgBox masterType & " を出力できませんでした。" & vbCrLf & Err.Description, vbExclamation
+    message = Err.Description
+    If saving Then message = message & vbCrLf & _
+        "ID管理情報の保存は未完了の可能性があります。データブックを保存せず、状態を確認してください。"
+    If created Then
+        On Error Resume Next
+        If fso.FileExists(staging) Then fso.DeleteFile staging, True
+        If Err.Number <> 0 Then message = message & vbCrLf & "一時ファイルを確認してください: " & staging & " / " & Err.Description
+        On Error GoTo 0
+    End If
+    MsgBox masterType & " を出力できませんでした。" & vbCrLf & message, vbExclamation
 End Sub
 
 Public Sub 全マスター出力()
-    Dim wb As Workbook, fso As Object, first As Object, old As Object, root As Object
-    Dim outputs As Object, dependencies As Object, dialog As Object, typ As Variant
-    Dim baseline As String, folder As String, target As String, staging As String, path As String
-    Dim message As String, created As Boolean, opponentCount As Long
-    On Error GoTo Failed
-    Set wb = GetMaster()
-    baseline = SelectJson("従来設定JSON、または前回のマスターファイルのいずれかを選択")
-    If Len(baseline) = 0 Then Exit Sub
-    Set fso = CreateObject("Scripting.FileSystemObject")
-    Set first = DacParseJson(ReadUtf8(baseline))
-    Set outputs = Dict()
-    Set dependencies = Dict()
+    Dim selected As Object, typ As Variant
+    Set selected = Dict()
     For Each typ In MasterTypes()
-        If CStr(typ) = "RANK_Master" Or CStr(typ) = "CORD_Master" Then
-            Set old = Dict()
-        Else
-            If TextValue(Required(first, "kind"), "kind") = "dac-settings-bundle" Then
-                path = baseline
-            Else
-                path = ExistingMasterPath(fso, fso.GetParentFolderName(baseline), CStr(typ))
-            End If
-            Set old = LoadMasterData(path, CStr(typ))
-        End If
-        Set root = MakeMaster(wb, CStr(typ), old, dependencies)
-        PutObject dependencies, CStr(typ), Obj(root, "data", "Dictionary")
-        outputs.Add CStr(typ), DacWriteJson(root)
+        selected.Add CStr(typ), True
     Next typ
-    CheckMasterUnchanged wb
-    Set dialog = Application.FileDialog(4)
-    dialog.Title = "すべてのマスターを保存する親フォルダーを選択"
-    If dialog.Show <> -1 Then Exit Sub
-    folder = CStr(dialog.SelectedItems(1))
-    target = fso.BuildPath(folder, "DAC_Master_" & Format$(Now, "yyyymmdd_hhnnss"))
-    staging = target & ".partial"
-    If fso.FolderExists(target) Or fso.FolderExists(staging) Then Fail "同名の出力フォルダーがあります: " & target
-    CheckMasterUnchanged wb
-    fso.CreateFolder staging
-    created = True
-    For Each typ In MasterTypes()
-        SaveAsciiJson fso.BuildPath(staging, MasterFileName(CStr(typ))), CStr(outputs(CStr(typ)))
-    Next typ
-    opponentCount = OPPONENT_Master_ExportToPath( _
-        fso.BuildPath(staging, MasterFileName("OPPONENT_Master")))
-    CheckMasterUnchanged wb
-    fso.MoveFolder staging, target
-    created = False
-    MsgBox "マスターJSON全9種類を一括出力しました。" & vbCrLf & target & vbCrLf & _
-           "04_OPPONENT_Master: " & opponentCount & "件" & vbCrLf & _
-           "個人用の設定と対戦履歴が含まれます。公開しないでください。", vbInformation
-    Exit Sub
-Failed:
-    message = Err.Description
-    If created Then
-        On Error Resume Next
-        For Each typ In MasterTypes()
-            path = fso.BuildPath(staging, MasterFileName(CStr(typ)))
-            If fso.FileExists(path) Then fso.DeleteFile path, True
-        Next typ
-        path = fso.BuildPath(staging, MasterFileName("OPPONENT_Master"))
-        If fso.FileExists(path) Then fso.DeleteFile path, True
-        Err.Clear
-        If fso.GetFolder(staging).Files.Count = 0 And fso.GetFolder(staging).SubFolders.Count = 0 Then
-            fso.DeleteFolder staging, False
-        Else
-            message = message & vbCrLf & "一時フォルダーに未削除の項目があります: " & staging
-        End If
-        If Err.Number <> 0 Then message = message & vbCrLf & "一時フォルダーを削除できません: " & staging & " / " & Err.Description
-        On Error GoTo 0
-    End If
-    MsgBox "マスターJSONを一括出力できませんでした。" & vbCrLf & message, vbExclamation
+    ExportMasterGroup "Master", selected, True
 End Sub
 
 Private Function ExportVehicles(ByVal sheet As Worksheet, ByVal old As Object, _
@@ -803,6 +746,7 @@ Private Function ExportVehicles(ByVal sheet As Worksheet, ByVal old As Object, _
             item("legacyNo") = number
             item("modelName") = name
             item("manufacturer") = manufacturer
+            item("officialUrl") = OfficialLink(sheet.Cells(r, 15), "car")
             item("courseAttribute") = CellText(sheet.Cells(r, 5))
             item("routeType") = CellText(sheet.Cells(r, 6))
             item("migrationNote") = OptionalText(CellText(sheet.Cells(r, 1)))
@@ -860,9 +804,14 @@ Private Function ExportCourses(ByVal sheet As Worksheet, ByVal old As Object, By
             item("direction") = CellText(sheet.Cells(6, c))
             item("courseAttribute") = OptionalText(CellText(sheet.Cells(7, c)))
             item("difficulty") = OptionalText(CellText(sheet.Cells(8, c)))
+            item("officialUrl") = OfficialLink(sheet.Cells(2, c), "course", True)
             item("selectable") = (CDbl(number) <> 99)
             item("source") = Source(sheet, sheet.Cells(3, c), sheet.Cells(8, c))
-            item("migrationNote") = OptionalText(CellText(sheet.Cells(2, c)))
+            If sheet.Cells(2, c).Hyperlinks.Count > 0 Then
+                item("migrationNote") = Null
+            Else
+                item("migrationNote") = OptionalText(CellText(sheet.Cells(2, c)))
+            End If
             lookup.Add CStr(c), item
             result.Add item
         End If
@@ -916,7 +865,8 @@ Private Function ExportStores(ByVal sheet As Worksheet, ByVal old As Object, _
         area = CellText(sheet.Cells(2, c))
         If Len(area) > 0 Then
             If Not areaIds.Exists(area) Then Fail "店舗のエリアを確認してください: " & sheet.Cells(2, c).Address(False, False)
-            For r = 3 To LastRow(sheet, c, 3)
+            ' Row 103 contains the store count, not a store.
+            For r = 3 To 102
                 label = CellText(sheet.Cells(r, c))
                 If Len(label) > 0 Then
                     key = CStr(areaIds(area)) & vbNullChar & label
@@ -939,7 +889,7 @@ Private Function ExportStores(ByVal sheet As Worksheet, ByVal old As Object, _
                 End If
             Next r
         Else
-            For r = 3 To LastRow(sheet, c, 3)
+            For r = 3 To 102
                 If Len(CellText(sheet.Cells(r, c))) > 0 Then Fail "エリア見出しのない店舗列があります: " & sheet.Cells(2, c).Address(False, False)
             Next r
         End If

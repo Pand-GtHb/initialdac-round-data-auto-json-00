@@ -28,6 +28,7 @@
   const viewerOrigin = new URL(viewerUrl).origin;
   const viewerChannel = "dac-record-viewer-v1";
   let viewerReady = false, viewerDayTimer = null, viewerSyncTimer = null, viewerLoadTimer = null, viewerSyncId = 0;
+  let viewerCard = null;
   let viewerConfirmation = null;
   const selectedSections = Object.fromEntries(Object.entries(sectionTabs).map(([id, sections]) => [id, sections[0][0]]));
   let activeTab = "entry";
@@ -215,7 +216,9 @@
       const payload = M.viewerSnapshot(snapshot.records, snapshot.draft.values, snapshot.settings.shopAliases);
       const id = String(++viewerSyncId);
       clearTimeout(viewerSyncTimer);
-      postViewer({ type: "snapshot", id, payload });
+      const card = snapshot.draft.values.card;
+      postViewer({ type: "snapshot", id, payload, cardChanged: viewerCard !== null && viewerCard !== card });
+      viewerCard = card;
       viewerSyncTimer = setTimeout(() => {
         $("viewerStatus").textContent = "Viewerから同期の応答がありません。再読み込みしてください。";
         viewerReady = false;
@@ -233,6 +236,7 @@
   }
   function loadViewer() {
     viewerReady = false;
+    viewerCard = null;
     clearTimeout(viewerDayTimer);
     clearTimeout(viewerSyncTimer);
     clearTimeout(viewerLoadTimer);
@@ -997,14 +1001,29 @@
     const period = document.createElement("p");
     period.className = "hint";
     period.textContent = `開催期間：${round.startDate} ～ ${round.endDate}`;
-    const rows = C.roundCourseRows(common.courses, round.courseIds);
+    const rows = C.roundCourseRows(common.courses, round.courseIds, course => course);
     const courses = document.createElement("table");
     courses.className = "round-course-table";
     courses.setAttribute("aria-label", "対象コース");
     const body = courses.createTBody();
     for (const values of rows) {
       const row = body.insertRow();
-      for (const value of values) row.insertCell().textContent = value;
+      for (const course of values) {
+        const cell = row.insertCell();
+        if (!course) continue;
+        const label = C.label(state.settings, "course", course.label);
+        if (!course.officialUrl) {
+          cell.textContent = label;
+        } else {
+          const link = document.createElement("a");
+          link.href = course.officialUrl;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = label;
+          link.setAttribute("aria-label", `${label}の公式コース情報（新しいタブ）`);
+          cell.append(link);
+        }
+      }
     }
     $("roundCourses").append(period, rows.length ? courses : document.createTextNode("対象コースはありません。"));
   }

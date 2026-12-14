@@ -2528,10 +2528,13 @@ function expireRecordIntegration() {
   return true;
 }
 
-function refreshRecordDisplay() {
+function refreshRecordDisplay(cardChanged = false) {
   applyFilters();
   buildSummary();
-  if (isCurrentView(STATE.MATCHING)) {
+  if (cardChanged) {
+    showSummaryUI(false, "rank");
+    history.replaceState({ page: STATE.SUMMARY, summaryMode: "rank" }, "", "");
+  } else if (isCurrentView(STATE.MATCHING)) {
     const mode = State.matchingContext?.mode || "matching";
     const offsetSec = Number(State.matchingContext?.offsetSec) || 0;
     const clickedAtMs = Date.now();
@@ -2596,10 +2599,13 @@ function setupRecordBridge() {
     if (event.data.type === "snapshot") {
       try {
         const fingerprint = JSON.stringify(event.data.payload);
-        if (!recordBridgeConnected || fingerprint !== recordBridgeLastSnapshot) {
+        const snapshotChanged = !recordBridgeConnected || fingerprint !== recordBridgeLastSnapshot;
+        if (snapshotChanged) {
           setRecordIntegration(event.data.payload);
-          refreshRecordDisplay();
           recordBridgeLastSnapshot = fingerprint;
+        }
+        if (snapshotChanged || event.data.cardChanged === true) {
+          refreshRecordDisplay(event.data.cardChanged === true);
         }
         recordBridgeConnected = true;
         showRecordBridgeStatus(true);
