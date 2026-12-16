@@ -13,7 +13,7 @@
   const mapRankKeyToTierKey = ViewerDomain.mapRankKeyToTierKey || (k => k?.startsWith?.("P_") ? "PRIDE" : k);
   const R6_PRIDE_FREQUENCY_STORAGE_KEY = ViewerPersistence.R6_PRIDE_FREQUENCY_STORAGE_KEY || "viewer_r6_pride_frequency_ledger";
   const LOG_STORAGE_LIMITS = ViewerPersistence.LOG_STORAGE_LIMITS || { copyEvents: 50 };
-  const MATCHING_SCRIPT_VERSION = "matching-policy-v13-battle-area-shadow";
+  const MATCHING_SCRIPT_VERSION = "matching-policy-v14-phase-timing-shadow";
 
   const HISTORICAL_RELIABILITY_K = 100;
   const HISTORICAL_CANDIDATE_COUNT_ALPHA = 0.35;
@@ -659,17 +659,15 @@
     scoringConfig = null
   ) {
     const config = scoringConfig ?? getState()?.scoringConfig;
-    const prideCandidates = (prideReferenceCandidates ?? []).filter(
-      player => getMatchingSlotBucketKey(player.__rankKey) === "PRIDE"
-    );
-
-    const maxPrideBandProbability = Math.max(
-      0,
-      ...prideCandidates.map(player => {
+    let maxPrideBandProbability = 0;
+    for (const player of prideReferenceCandidates ?? []) {
+      if (getMatchingSlotBucketKey(player.__rankKey) === "PRIDE") {
         const probability = Number(player.__detail?.tierProbability ?? 0);
-        return Number.isFinite(probability) ? probability : 0;
-      })
-    );
+        if (Number.isFinite(probability)) {
+          maxPrideBandProbability = Math.max(maxPrideBandProbability, probability);
+        }
+      }
+    }
 
     const configuredPrideBandPriorExponent = Number(
       config?.candidateSelection?.slotAllocation?.prideBandPriorExponent ??
@@ -1573,10 +1571,13 @@
       if (!poolsByBucket.has(bucket)) poolsByBucket.set(bucket, []);
       poolsByBucket.get(bucket).push(player);
     }
+    const rankedByBucket = new Map();
     if (groupTier) {
       for (const [bucket, pool] of poolsByBucket) {
-        [...pool].sort((a, b) => getCandidateSlotScore(b) - getCandidateSlotScore(a) ||
-          getCandidateSelectionScore(b) - getCandidateSelectionScore(a)).forEach((player, index) => {
+        const ranked = [...pool].sort((a, b) => getCandidateSlotScore(b) - getCandidateSlotScore(a) ||
+          getCandidateSelectionScore(b) - getCandidateSelectionScore(a));
+        rankedByBucket.set(bucket, ranked);
+        ranked.forEach((player, index) => {
           player.__slotBucket = bucket;
           player.__slotRank = bucket === "outside-normal" ? null : index + 1;
           if (player.__detail) {
@@ -1601,9 +1602,8 @@
         : options;
       const bucketSelected = entry.bucket === "PRIDE" || (groupTier === "R7" && entry.bucket === "higher")
         ? selectPrideSlotCandidates(pool, entry.slots, diversityOptions)
-        : [...pool]
-            .sort((a, b) => getCandidateSlotScore(b) - getCandidateSlotScore(a) ||
-              (groupTier ? getCandidateSelectionScore(b) - getCandidateSelectionScore(a) : 0))
+        : groupTier ? (rankedByBucket.get(entry.bucket) ?? []).slice(0, entry.slots) : [...pool]
+            .sort((a, b) => getCandidateSlotScore(b) - getCandidateSlotScore(a))
             .slice(0, entry.slots);
 
       for (const player of bucketSelected) {
@@ -1806,13 +1806,20 @@
       lambda: 0.03, scaleSec: 90, area: "basic-recent" })
   ]);
 
+  const PHASE_TIMING_COMPARISONS = Object.freeze([
+    Object.freeze({ variant: "yellowAnchor58", id: "yellow-timing-anchor-58", anchorOffsetSec: 58, cycleOffsetSec: 0 }),
+    Object.freeze({ variant: "yellowCycleMinus32", id: "yellow-timing-cycle-minus-32", anchorOffsetSec: 0, cycleOffsetSec: -32 }),
+    Object.freeze({ variant: "yellowAnchor58CycleMinus32", id: "yellow-timing-anchor-58-cycle-minus-32", anchorOffsetSec: 58, cycleOffsetSec: -32 })
+  ]);
+
   function buildShadowCandidateComparisons(pool, options) {
     // Share aggregates only within this prediction; never reuse history across evaluations.
     const context = {};
     return [
       { variant: "dayRelativeArea", id: "day-relative-area" },
       { variant: "yellowPhase", id: "yellow-phase-weight-070" },
-      ...SCORING_POLICY_COMPARISONS
+      ...SCORING_POLICY_COMPARISONS,
+      ...PHASE_TIMING_COMPARISONS
     ].map(({ variant, id }) => ({
       id, ...evaluateShadowCandidateComparison(pool, { ...options, variant }, context)
     }));
@@ -1882,10 +1889,11 @@
     historySource = "prior-normal-copies", areaField = "area", battleAreaWeight
   }, context) {
     const policy = SCORING_POLICY_COMPARISONS.find(entry => entry.variant === variant);
-    if (!policy && !["dayRelativeArea", "battleArea", "yellowPhase"].includes(variant)) {
+    const timing = PHASE_TIMING_COMPARISONS.find(entry => entry.variant === variant);
+    if (!policy && !timing && !["dayRelativeArea", "battleArea", "yellowPhase"].includes(variant)) {
       throw new Error(`Unknown diagnostic variant: ${variant}`);
     }
-    const settings = policy ? { enabled: true, ...policy } : variant === "battleArea"
+    const settings = policy || timing ? { enabled: true, ...(policy || timing) } : variant === "battleArea"
       ? { ...scoringConfig.experimental.dayRelativeArea, weight: battleAreaWeight }
       : scoringConfig.experimental[variant];
     if (variant === "battleArea" &&
@@ -1957,7 +1965,34 @@
       for (const key of ["__crossBucket", "__wildcard", "__pinkCapBackfill",
         "__crossBucketSelectionReason", "displayRank"]) delete clone[key];
       const d = clone.__detail;
-      if (policy) {
+      if (timing) {
+        d.timingComparisonStatus = d.isPinkManaged ? "pink-unchanged" : "unavailable";
+        const anchor = d.phaseAnchorAtMs;
+        const cycle = d.cycleSec + timing.cycleOffsetSec;
+        const diff = (evaluationTimeMs - anchor) / 1000 - timing.anchorOffsetSec;
+        if (!d.isPinkManaged && d.phaseAnchorType === "last-update" &&
+            typeof anchor === "number" && Number.isFinite(anchor) && anchor > 0 &&
+            typeof d.cycleSec === "number" && Number.isFinite(cycle) && cycle > 0 &&
+            Number.isFinite(diff) && diff >= 0) {
+          const cutoff = scoringConfig.phaseError?.yellowNoDecayThroughCycleCount ?? 0;
+          const lambda = Math.floor(diff / cycle) <= cutoff ? 0 : configuredYellowLambda;
+          Object.assign(d, ViewerDomain.computePhaseMetrics(
+            diff, cycle, lambda,
+            scoringConfig.phaseError?.yellowScaleSec ?? scoringConfig.phaseError?.scaleSec ?? 90
+          ));
+          d.phaseAnchorAtMs = anchor + timing.anchorOffsetSec * 1000;
+          d.cycleSec = cycle;
+          d.phaseDecayLambda = lambda;
+          d.timingComparisonStatus = "computed";
+          d.effectivePhaseScore = 1 - d.phaseWeight * (1 - d.finalPhaseScore);
+          clone.__score = d.historicalScore * d.realtimeBoost * d.pinkMismatchBoostFactor * d.effectivePhaseScore;
+          d.score = clone.__score;
+          d.slotScore = d.realtimeBoost * d.pinkMismatchBoostFactor * d.effectivePhaseScore *
+            d.areaBoost * d.prideBandPriorWeight * d.recentAreaAppliedBoost;
+        } else if (!d.isPinkManaged) {
+          unavailablePhaseCount++;
+        }
+      } else if (policy) {
         let effective = d.effectivePhaseScore;
         if (phasePolicyEnabled && !d.isPinkManaged) {
           const diffSec = (evaluationTimeMs - d.phaseAnchorAtMs) / 1000;
@@ -2066,7 +2101,13 @@
       parameters: {
         ...settings,
         diagnosticOnly: true,
-        ...(isArea ? {
+        ...(timing ? {
+          phaseScope: "yellow-last-update-only",
+          pinkPhaseUnchanged: true,
+          unavailablePhaseCount,
+          unavailablePhaseRule: "preserve-observed-phase",
+          decayPolicy: "production-yellow"
+        } : isArea ? {
           weight: variant === "battleArea" ? settings.weight : scoringConfig.experimental.dayRelativeArea.weight,
           smoothingCount: scoringConfig.experimental.dayRelativeArea.smoothingCount,
           dayKey: dayArea.dayKey, dayBoundary: "JST-04:00", historySource,
@@ -2105,7 +2146,8 @@
         populationAndSlotPlan: "same-as-production",
         slotPlan: selectionPlan
       },
-      selected
+      selected,
+      ...(timing ? { timingCandidates: clones } : {})
     };
   }
 
@@ -2300,6 +2342,7 @@
   const ViewerMatching = {
     MATCHING_SCRIPT_VERSION,
     SCORING_POLICY_COMPARISONS,
+    PHASE_TIMING_COMPARISONS,
     resolveScoringConfig,
     getScoringConfigSnapshot,
     getMatchingSlotCounts,

@@ -164,8 +164,8 @@ const STATE = {
   MATCHING: "matching"
 };
 
-const ANALYSIS_SCRIPT_VERSION = "analysis-v24-record-send";
-const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v26_record_send";
+const ANALYSIS_SCRIPT_VERSION = "analysis-v25-phase-timing-shadow";
+const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v27_phase_timing";
 const MAX_LOG_LINES = 100;
 const MONITOR_INTERVAL_MS = 10000;
 let monitorLogSession = 0;
@@ -363,8 +363,25 @@ function buildAnalysisDiagnostics() {
     areaField: "__battleArea",
     evaluationTimeMs: State.matchingContext.evaluationTimeMs
   })) {
+    const timingCandidates = result.timingCandidates;
+    const rankedTiming = timingCandidates
+      ? [...timingCandidates].sort((a, b) => getCandidateSelectionScore(b) - getCandidateSelectionScore(a))
+      : null;
+    const selectedRanks = rankedTiming
+      ? new Map(result.selected.map((p, index) => [p, index + 1]))
+      : null;
     comparisons.push(finish(result.id, result.parameters, result.selected, {
-      status: result.status, evaluatedCandidateCount: State.matchingScoredAll.length
+      status: result.status, evaluatedCandidateCount: State.matchingScoredAll.length,
+      ...(rankedTiming ? {
+        timingCandidates: rankedTiming.map((p, index) => ({
+          name: p.name, shopname: p.shopname ?? "", rankKey: p.__rankKey ?? null,
+          status: p.__detail.timingComparisonStatus,
+          globalRank: index + 1,
+          selectedRank: selectedRanks.get(p) ?? null,
+          phaseError: p.__detail.timingComparisonStatus === "computed" ? p.__detail.phaseError : null,
+          phaseScore: p.__detail.timingComparisonStatus === "computed" ? p.__detail.finalPhaseScore : null
+        }))
+      } : {})
     }));
   }
   for (const weight of [0, 0.05, 0.10, 0.20]) {

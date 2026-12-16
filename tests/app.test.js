@@ -1546,6 +1546,7 @@ test('saved shadow diagnostics and timing logs do not change production candidat
       'yellow-phase-error-060', 'yellow-phase-no-decay',
       'area-basic-recent', 'area-recent-only', 'area-none', 'area-day-relative-only', 'area-without-day-relative',
       'previous-phase-area-policy',
+      'yellow-timing-anchor-58', 'yellow-timing-cycle-minus-32', 'yellow-timing-anchor-58-cycle-minus-32',
       'battle-area-weight-0.00', 'battle-area-weight-0.05', 'battle-area-weight-0.10', 'battle-area-weight-0.20',
       'resurfacing-rank-score', 'resurfacing-phase'
     ]);
@@ -1569,11 +1570,17 @@ test('saved shadow diagnostics and timing logs do not change production candidat
     const productionNames = record.candidates.map(p => `${p.name}|${p.shopname}`).sort();
     const cutoffShadow = record.analysisDiagnostics.comparisons.find(c => c.id === 'yellow-phase-no-decay-through-4');
     assert.deepEqual(cutoffShadow.candidates.map(p => `${p.name}|${p.shopname}`).sort(), productionNames);
+    for (const id of ['yellow-timing-anchor-58', 'yellow-timing-cycle-minus-32', 'yellow-timing-anchor-58-cycle-minus-32']) {
+      const timing = record.analysisDiagnostics.comparisons.find(c => c.id === id);
+      assert.equal(timing.timingCandidates.length, record.allCandidates.length);
+      assert.ok(timing.timingCandidates.every(p => p.status === 'computed' && Number.isFinite(p.phaseError)));
+      assert.equal(timing.timingCandidates.filter(p => p.selectedRank !== null).length, 10);
+    }
     assert.equal(record.scoringConfigSnapshot.effective.phaseError.pinkLambda, 0.03);
     assert.equal(record.scoringConfigSnapshot.effective.candidateSelection.areaBoost.recentMatch.weight, 0);
     assert.equal(Object.hasOwn(record, 'softmaxBacktest'), false);
     assert.equal(record.analysisDiagnostics.storageCoverage.complete, true);
-    assert.equal(record.logSchemaVersion, 'slot_area_v26_record_send');
+    assert.equal(record.logSchemaVersion, 'slot_area_v27_phase_timing');
     assert.equal(record.scoringConfigSnapshot.effective.candidateSelection.areaBoost.dayRelativeEnabled, false);
     assert.equal(record.analysisDiagnostics.resurfacing.diagnosticOnly, true);
     assert.deepEqual(record.analysisDiagnostics.resurfacing, diagnostics.resurfacing);
@@ -2338,7 +2345,7 @@ test('candidate logs preserve numeric Phase, AREA, matchup and selection feature
 });
 test('Startup record carries versions and checksums without per-event bloat', async () => {
   const record = await ViewerApp.buildStartupRecord();
-  assert.equal(record.logSchemaVersion, 'slot_area_v26_record_send');
+  assert.equal(record.logSchemaVersion, 'slot_area_v27_phase_timing');
   assert.ok(record.scriptVersion);
   assert.ok(record.matchingScriptVersion);
   assert.ok('configChecksum' in record);

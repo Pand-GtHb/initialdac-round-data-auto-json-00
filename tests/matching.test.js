@@ -58,6 +58,16 @@ function groupPlayer(name, rankKey, score) {
       tierCandidateCount: 1, effectivePhaseScore: 1 } };
 }
 
+test("PRIDE slot scoring handles a large reference population without argument overflow", () => {
+  const m = createMatchingContext().ViewerMatching;
+  const references = Array.from({ length: 150000 }, (_, i) => ({
+    __rankKey: "P_D", __detail: { tierProbability: i === 149999 ? 0.8 : 0.4 }
+  }));
+  const player = groupPlayer("pride", "P_D", 1);
+  m.applyCandidateSlotScores([player], m.buildAreaDensityContext([]), references);
+  assert.equal(player.__detail.prideBandPriorWeight, Math.pow(0.5 / 0.8, m.DEFAULT_PRIDE_BAND_PRIOR_EXPONENT));
+});
+
 test("Three groups include previously zero-slot lower ranks and exclude R6 PRIDE from fallback", () => {
   const m = createMatchingContext().ViewerMatching;
   const config = m.resolveScoringConfig(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scoring_config.json'), 'utf8')));
@@ -700,7 +710,8 @@ test("policy comparisons independently rescore Phase and AREA without learning o
   const variants = [
     { variant: "dayRelativeArea", id: "day-relative-area" },
     { variant: "yellowPhase", id: "yellow-phase-weight-070" },
-    ...M.SCORING_POLICY_COMPARISONS
+    ...M.SCORING_POLICY_COMPARISONS,
+    ...M.PHASE_TIMING_COMPARISONS
   ];
   const buildDailyKey = context.ViewerPersistence.buildDailyKey;
   let dailyKeyCalls = 0;
@@ -739,6 +750,65 @@ test("policy comparisons independently rescore Phase and AREA without learning o
   assert.equal(unknown.parameters.unavailablePhaseCount, 2);
   for (const p of unknown.selected) {
     assert.equal(p.__detail.finalPhaseScore, missing.find(q => q.name === p.name).__detail.finalPhaseScore);
+  }
+});
+
+test("Yellow timing shadows use adjusted anchor and cycle without mutating production or Pink", () => {
+  const context = createMatchingContext();
+  const M = context.ViewerMatching;
+  const config = M.resolveScoringConfig({ meta: { schemaVersion: 1, version: "timing-test" } });
+  config.phaseError.yellowNoDecayThroughCycleCount = 4;
+  const at = Date.parse("2026-12-01T10:00:00+09:00");
+  const make = (name, detail = {}) => ({
+    name, shopname: "S", area: "A", __rankKey: "R7", __score: 0.1, __slotScore: 1,
+    __detail: {
+      phaseAnchorAtMs: at - 700000, phaseAnchorType: "last-update", cycleSec: 345,
+      isPinkManaged: false, phaseWeight: 0.55, effectivePhaseScore: 1, finalPhaseScore: 1,
+      historicalScore: 0.1, realtimeBoost: 1, pinkMismatchBoostFactor: 1,
+      areaBoost: 1, recentAreaAppliedBoost: 1, prideBandPriorWeight: 1,
+      slotScore: 1, tierProbability: 1, tierCandidateCount: 12, ...detail
+    }
+  });
+  const pool = [
+    ...Array.from({ length: 10 }, (_, i) => make(`Y${i}`)),
+    make("pink", { isPinkManaged: true, phaseAnchorType: "pink-last-match" }),
+    make("missing", { phaseAnchorAtMs: null, phaseAnchorType: "unavailable" }),
+    make("future", { phaseAnchorAtMs: at - 30000 }),
+    make("cycle", { cycleSec: 20 }),
+    make("aged", { phaseAnchorAtMs: at - 2000000 })
+  ];
+  const before = JSON.stringify(pool);
+  const options = { scoringConfig: config, slotPlan: [{ bucket: "R7", slots: 8 }], evaluationTimeMs: at };
+  for (const timing of M.PHASE_TIMING_COMPARISONS) {
+    const result = M.buildShadowCandidateComparison(pool, { ...options, variant: timing.variant });
+    const candidate = result.timingCandidates.find(p => p.name === "Y0");
+    const expected = context.ViewerDomain.computePhaseMetrics(
+      700 - timing.anchorOffsetSec, 345 + timing.cycleOffsetSec, 0,
+      config.phaseError.yellowScaleSec ?? config.phaseError.scaleSec ?? 90
+    );
+    assert.equal(candidate.__detail.timingComparisonStatus, "computed");
+    assert.equal(candidate.__detail.phaseError, expected.phaseError);
+    assert.equal(candidate.__detail.finalPhaseScore, expected.finalPhaseScore);
+    assert.equal(candidate.__detail.phaseAnchorAtMs, at - 700000 + timing.anchorOffsetSec * 1000);
+    assert.equal(candidate.__detail.cycleSec, 345 + timing.cycleOffsetSec);
+    const pink = result.timingCandidates.find(p => p.name === "pink");
+    assert.equal(pink.__detail.timingComparisonStatus, "pink-unchanged");
+    assert.equal(pink.__score, pool[10].__score);
+    assert.equal(result.timingCandidates.find(p => p.name === "missing").__detail.timingComparisonStatus, "unavailable");
+    assert.equal(result.timingCandidates.find(p => p.name === "future").__detail.timingComparisonStatus,
+      timing.anchorOffsetSec ? "unavailable" : "computed");
+    assert.equal(result.timingCandidates.find(p => p.name === "cycle").__detail.timingComparisonStatus,
+      timing.cycleOffsetSec ? "unavailable" : "computed");
+    const aged = result.timingCandidates.find(p => p.name === "aged");
+    const agedExpected = context.ViewerDomain.computePhaseMetrics(
+      2000 - timing.anchorOffsetSec, 345 + timing.cycleOffsetSec, config.phaseError.yellowLambda,
+      config.phaseError.yellowScaleSec ?? config.phaseError.scaleSec ?? 90
+    );
+    assert.equal(aged.__detail.phaseDecayLambda, config.phaseError.yellowLambda);
+    assert.equal(aged.__detail.finalPhaseScore, agedExpected.finalPhaseScore);
+    assert.equal(result.parameters.unavailablePhaseCount,
+      1 + Number(timing.anchorOffsetSec !== 0) + Number(timing.cycleOffsetSec !== 0));
+    assert.equal(JSON.stringify(pool), before);
   }
 });
 

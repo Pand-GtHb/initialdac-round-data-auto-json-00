@@ -21,6 +21,10 @@ R6のPRIDEは通常群外。人口補正・PRIDE通常credit増枠はR6/R7の3�
 
 診断比較は同じ候補・評価時刻・枠配分で独立に再選出する。設定と版は各イベントに記録し、過去ログは書き換えない。重みの採用は実績比較後に判断し、予測精度の改善を保証しない。
 
+YellowのPhase時刻は本番に加え、診断専用で「Lastupdate+58秒」「周期-32秒」「両方」の3条件を比較する。現行と同じ候補・評価時刻・枠・Yellow減衰設定を使用し、Pinkと本番候補・学習は変更しない。基準時刻不明・補正後未来・周期が正でない候補は`unavailable`として記録し、比較用の選出では元のPhase値を保持する。Pinkは`pink-unchanged`とする。各条件の`timingCandidates`には全採点対象の名前・店舗・状態・全体順位・選出順位・Phase誤差・スコアを記録し、算出不能とPinkのPhase値はnullとする。候補が採点対象外だった場合は含まれない。
+
+ローカル集計は `node tools\phase-timing-report.js "Viewer分析ログ.json" "対戦記録バックアップ.json"` を実行する。後者は記録アプリで保存したJSONバックアップを使用し、送信履歴だけでは実績にしない。名前・所属店の完全一致と、対戦記録時刻の直前60秒以内の最新予測を用い、同一予測に複数の実績が対応する場合や候補の重複は除外する。時刻不明（00:00:00を含む）、対象外、Pink、算出不能、照合不能は別途件数を出力する。共通のYellow算出可能対象について候補選出数・選出率・選出された場合の平均順位・平均Phase誤差・30秒以内件数を標準出力にJSONで表示する。過去ログには比較条件がないため対象外。予測後に名前を入力した場合など、実績に保存される時刻は対戦開始時刻とは限らない。
+
 ## ログと表示
 
 画面ログの時刻に続く見出しは、MONITORでは「MONITOR候補生成」、MATCHINGでは従来どおり「候補生成」とする。MONITORの通常ログは明るい青（#7dd3fc）、他の通常ログは従来の緑。警告の黄・エラーの赤は維持する。
@@ -33,7 +37,7 @@ MONITORの画面上の候補生成ログは、継続表示中だけ専用の1行
 
 MONITORの候補表ヘッダーは更新直後に全幅の青帯を表示し、10秒で右端から左へ減る。7列を一続きの帯で覆い、補助表示は付けない。文字は固定の濃紺、OSのダーク配色では固定の明るい文字と暗い青帯。検索等の再描画でカウントダウンをリセットしない。非表示時は帯も休止し、更新停止時は帯を消す。CSS演出のみで候補再計算・通信は増やさない。
 
-ログschemaは`slot_area_v26_record_send`。コピーでは新しいコピー履歴を作らず、旧コピー履歴からのYellowの起動時シードのみ互換性のため保持する。記録アプリへの送信は端末内の`events`に、開始の`pending`と結果の`success / error / disconnected / timeout`を同じ`requestId`で記録し、分析JSONの`recordSendEvents`に出力する。通信や履歴保存の失敗は画面ログに通知する。送信履歴には相手名・所属店舗が含まれ、サーバーへ自動送信しない。PinkのPhase起点は当日の保存済み実対戦の最新日時で、分析ログでは`pink-last-match`と記録する。3群方式では`slotPlan`に`selectionPolicy: three-group`と自ランクを記録する。`slotBucket`は`lower / same / higher`、`slotRank`は群内スコア順位。通常群外は`outside-normal`、順位はnull。元の相手ランクは`rankKey`に保持する。AREA人口集計は従来のランク区分。ポップアップの枠内順位・全候補・再浮上比較も群内基準を使う。
+ログschemaは`slot_area_v27_phase_timing`。コピーでは新しいコピー履歴を作らず、旧コピー履歴からのYellowの起動時シードのみ互換性のため保持する。記録アプリへの送信は端末内の`events`に、開始の`pending`と結果の`success / error / disconnected / timeout`を同じ`requestId`で記録し、分析JSONの`recordSendEvents`に出力する。通信や履歴保存の失敗は画面ログに通知する。送信履歴には相手名・所属店舗が含まれ、サーバーへ自動送信しない。PinkのPhase起点は当日の保存済み実対戦の最新日時で、分析ログでは`pink-last-match`と記録する。3群方式では`slotPlan`に`selectionPolicy: three-group`と自ランクを記録する。`slotBucket`は`lower / same / higher`、`slotRank`は群内スコア順位。通常群外は`outside-normal`、順位はnull。元の相手ランクは`rankKey`に保持する。AREA人口集計は従来のランク区分。ポップアップの枠内順位・全候補・再浮上比較も群内基準を使う。
 
 設定`threeGroupEnabled`省略時は旧方式。3群は通常8枠専用。`threeGroupDiversityGapThreshold`はR7上位用で、その他自ランクの既存PRIDE帯閾値とは別。
 
