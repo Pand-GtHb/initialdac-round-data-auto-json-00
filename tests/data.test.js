@@ -12,11 +12,11 @@ test("Data constants and timeout mappings", () => {
   );
   assert.equal(dataModule.MAX_RETRY, 3);
   assert.equal(dataModule.DEFAULT_TIMEOUTS["latest_update.json"], 8000);
-  assert.equal(dataModule.DEFAULT_TIMEOUTS["integrated_data.json"], 60000);
+  assert.equal(dataModule.DEFAULT_TIMEOUTS["ranking_data.json"], 60000);
   assert.equal(dataModule.DEFAULT_TIMEOUTS.default, 10000);
 
   assert.equal(dataModule.getTimeoutForPath("latest_update.json"), 8000);
-  assert.equal(dataModule.getTimeoutForPath("integrated_data.json"), 60000);
+  assert.equal(dataModule.getTimeoutForPath("ranking_data.json"), 60000);
   assert.equal(dataModule.getTimeoutForPath("unknown.json"), 10000);
   assert.equal(
     dataModule.getTimeoutForPath("unknown.json", { default: 5000 }),
@@ -166,7 +166,7 @@ test("Endpoint fetchers request correct file paths", async () => {
     "historical_matchup_distribution.json",
     "scoring_config.json",
     "update_watch_config.json",
-    "integrated_data.json"
+    "ranking_data.json"
   ]);
 });
 
@@ -252,7 +252,7 @@ test("Sharing isolates different origins, fetch implementations and timeout poli
   const promises = [
     dataModule.fetchRoundDataJson(options),
     dataModule.fetchRoundDataJson({ ...options, baseUrl: "http://two" }),
-    dataModule.fetchRoundDataJson({ ...options, timeouts: { "integrated_data.json": 30000 } }),
+    dataModule.fetchRoundDataJson({ ...options, timeouts: { "ranking_data.json": 30000 } }),
     dataModule.fetchRoundDataJson({ ...options, fetchImpl: (...args) => fetchImpl(...args) })
   ];
   assert.equal(finishes.length, 4);

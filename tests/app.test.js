@@ -2,6 +2,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { buildRankingData } = require('../tools/build-ranking-data.js');
+
+const emptyRankingData = generatedAt => ({
+  formatVersion: 1, generatedAt, fields: [],
+  dictionaries: { shopname: [], mytitleId: [], prideId: [], onlineBattleRankId: [] },
+  areas: []
+});
 
 // Ensure browser globals are mocked for Node.js test environment
 globalThis.window = {
@@ -592,6 +599,241 @@ test('Update detection retains loaded candidates, ranks and prediction links', a
   assert.equal(errors.length, 0);
 });
 
+test('Verified prefetch preserves matching and copy until the next matching request', async () => {
+  const { app, context, messages, clipboard, records } = createLoadedDataApp();
+  const { State } = app;
+  const status = { hidden: true, textContent: '' };
+  context.document.getElementById = id => id === 'readyDataStatus' ? status : null;
+  app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
+  const previous = {
+    all: State.all, filtered: State.filtered, generatedAt: State.generatedAt,
+    matchingList: State.matchingList, matchingScoredAll: State.matchingScoredAll,
+    latestCandidateEventIdForCopy: State.latestCandidateEventIdForCopy,
+    activeCandidateEventId: State.activeCandidateEventId
+  };
+  const generation = new Date().toISOString();
+  const next = buildRankingData({
+    generatedAt: generation,
+    records: Array.from(State.all, p => ({ ...p, area: 1, name: p.name.replace('LOADED', 'NEW') }))
+  });
+  State.latestUpdateAt = generation;
+  State.pendingPrefetchForUpdateAt = generation;
+  let afterOptions;
+  context.latestUpdateRequest = async options => {
+    afterOptions = options;
+    return { lastUpdated: generation };
+  };
+  context.roundDataRequest = async () => next;
+  await app.prefetchLatestRoundData(generation);
+  for (const [key, value] of Object.entries(previous)) assert.equal(State[key], value, key);
+  assert.equal(afterOptions.purpose, 'prefetch-after');
+  assert.equal(afterOptions.fresh, true);
+  assert.equal(status.hidden, false);
+  assert.match(status.textContent, /新データ取得済み/);
+  assert(messages.some(({ message }) => message.includes('先読み成功:15件')));
+  const selected = State.matchingList[0];
+  app.copyToClipboard(selected.name, selected.name, selected.shopname);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(clipboard, [selected.name]);
+  assert.equal(State.latestCandidateEventIdForCopy, previous.latestCandidateEventIdForCopy);
+
+  app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
+  assert.equal(State.generatedAt, generation);
+  assert(State.matchingList.length > 0);
+  assert(State.matchingList.every(player => player.name.startsWith('NEW_')));
+  assert.notEqual(State.latestCandidateEventIdForCopy, previous.latestCandidateEventIdForCopy);
+  assert.equal(records.filter(record => record.e === 'candidate').at(-1).integratedDataGeneratedAt, generation);
+  assert.equal(status.hidden, true);
+  assert.equal(State.prefetchedRoundData, null);
+});
+
+test('MONITOR applies verified prefetch at its next refresh without copying or saving', async () => {
+  const { app, context, records, clipboard } = createLoadedDataApp();
+  let timer;
+  context.setTimeout = (callback, delay) => { assert.equal(delay, 10000); timer = callback; return 1; };
+  context.clearTimeout = () => {};
+  app.showMatchingCandidates({ mode: 'preview', push: false });
+  const oldList = app.State.matchingList;
+  const oldGeneration = app.State.generatedAt;
+  const generation = new Date().toISOString();
+  const next = buildRankingData({
+    generatedAt: generation,
+    records: Array.from(app.State.all, p => ({ ...p, area: 1, name: p.name.replace('LOADED', 'NEW') }))
+  });
+  app.State.latestUpdateAt = generation;
+  context.latestUpdateRequest = async () => ({ lastUpdated: generation });
+  context.roundDataRequest = async () => next;
+  await app.prefetchLatestRoundData(generation);
+  assert.equal(app.State.generatedAt, oldGeneration);
+  assert.equal(app.State.matchingList, oldList);
+  timer();
+  assert.equal(app.State.generatedAt, generation);
+  assert(app.State.matchingList.length > 0);
+  assert(app.State.matchingList.every(player => player.name.startsWith('NEW_')));
+  assert.equal(app.State.matchingContext.mode, 'preview');
+  app.copyToClipboard('test');
+  assert.equal(clipboard.length, 0);
+  assert.equal(records.filter(record => record.e === 'candidate').length, 0);
+  app.stopMonitor();
+});
+
+test('Auto-update OFF keeps prefetch ready through matching and MONITOR until enabled again', async () => {
+  const { app, context } = createLoadedDataApp();
+  const { State } = app;
+  const status = { hidden: true, textContent: '' };
+  context.document.getElementById = id => id === 'readyDataStatus' ? status : null;
+  let timer;
+  context.setTimeout = callback => { timer = callback; return 1; };
+  context.clearTimeout = () => {};
+  const generation = new Date().toISOString();
+  const original = State.all;
+  const previousGeneration = State.generatedAt;
+  const next = buildRankingData({
+    generatedAt: generation,
+    records: Array.from(original, p => ({ ...p, area: 1, name: p.name.replace('LOADED', 'NEW') }))
+  });
+  let bodyCalls = 0;
+  context.latestUpdateRequest = async () => ({ lastUpdated: generation });
+  context.roundDataRequest = async () => { bodyCalls++; return next; };
+  app.setAutoUpdateEnabled(false);
+  await app.checkUpdate();
+  await State.prefetchInFlight;
+  assert.equal(bodyCalls, 1);
+  assert.equal(State.prefetchedForUpdateAt, generation);
+  assert.match(status.textContent, /RELOADで反映/);
+  app.showMatchingCandidates({ mode: 'matching', push: false });
+  assert.equal(State.all, original);
+  assert.equal(State.generatedAt, previousGeneration);
+  app.showMatchingCandidates({ mode: 'preview', push: false });
+  timer();
+  assert.equal(State.all, original);
+  assert.equal(State.generatedAt, previousGeneration);
+  assert.equal(State.prefetchedRoundData, next);
+  app.setAutoUpdateEnabled(true);
+  assert.match(status.textContent, /次の予測に反映/);
+  assert.equal(State.all, original);
+  timer();
+  assert.equal(State.generatedAt, generation);
+  assert(State.matchingList.length > 0);
+  assert(State.matchingList.every(player => player.name.startsWith('NEW_')));
+  assert.equal(bodyCalls, 1);
+  assert.equal(status.hidden, true);
+  app.stopMonitor();
+});
+
+test('Manual Reload uses verified prefetch even with auto-update OFF', async () => {
+  const { app, context } = createLoadedDataApp();
+  const generation = new Date().toISOString();
+  let bodyCalls = 0;
+  app.setAutoUpdateEnabled(false);
+  app.State.latestUpdateAt = generation;
+  context.latestUpdateRequest = async () => ({ lastUpdated: generation });
+  context.roundDataRequest = async () => { bodyCalls++; return emptyRankingData(generation); };
+  await app.prefetchLatestRoundData(generation);
+  assert.equal(await app.reloadLatestDataPreferPrefetch(), true);
+  assert.equal(app.State.generatedAt, generation);
+  assert.equal(app.State.prefetchedRoundData, null);
+  assert.equal(app.State.autoUpdateEnabled, false);
+  assert.equal(bodyCalls, 1);
+});
+
+test('Prefetch rejects a generation replaced before the fresh post-fetch notification', async () => {
+  const { app, context, warnings } = createLoadedDataApp();
+  const { State } = app;
+  const generation = new Date().toISOString();
+  const newer = new Date(Date.parse(generation) + 60000).toISOString();
+  State.latestUpdateAt = generation;
+  State.pendingPrefetchForUpdateAt = generation;
+  const loaded = State.all;
+  context.roundDataRequest = async () => emptyRankingData(generation);
+  context.latestUpdateRequest = async () => ({ lastUpdated: newer });
+  await app.prefetchLatestRoundData(generation);
+  assert.equal(State.all, loaded);
+  assert.equal(State.prefetchedRoundData, null);
+  assert.equal(State.latestUpdateAt, newer);
+  assert.equal(State.pendingPrefetchForUpdateAt, newer);
+  assert(warnings.some(message => message.includes('先読み中に新世代')));
+});
+
+test('Prefetch keeps current data when the fresh post-fetch notification fails', async () => {
+  const { app, context, warnings } = createLoadedDataApp();
+  const { State } = app;
+  const generation = new Date().toISOString();
+  const loaded = State.all;
+  State.latestUpdateAt = generation;
+  State.pendingPrefetchForUpdateAt = generation;
+  context.roundDataRequest = async () => emptyRankingData(generation);
+  context.latestUpdateRequest = async () => { throw new Error('notification offline'); };
+  await app.prefetchLatestRoundData(generation);
+  assert.equal(State.all, loaded);
+  assert.equal(State.prefetchedRoundData, null);
+  assert.equal(State.pendingPrefetchForUpdateAt, generation);
+  assert(warnings.some(message => message.includes('notification offline')));
+});
+
+test('A newer observation during the fresh notification prevents an outdated prefetch', async () => {
+  const { app, context, warnings } = createLoadedDataApp();
+  const generation = new Date().toISOString();
+  const newer = new Date(Date.parse(generation) + 60000).toISOString();
+  let finish;
+  app.State.latestUpdateAt = generation;
+  context.roundDataRequest = async () => emptyRankingData(generation);
+  context.latestUpdateRequest = () => new Promise(resolve => { finish = resolve; });
+  const prefetch = app.prefetchLatestRoundData(generation);
+  await new Promise(resolve => setImmediate(resolve));
+  app.State.latestUpdateAt = newer;
+  app.State.pendingPrefetchForUpdateAt = newer;
+  finish({ lastUpdated: generation });
+  await prefetch;
+  assert.equal(app.State.prefetchedRoundData, null);
+  assert.equal(app.State.pendingPrefetchForUpdateAt, newer);
+  assert(warnings.some(message => message.includes('先読み世代不一致')));
+});
+
+test('Failed Reload discards ready data older than the latest observed notification', async () => {
+  const { app, context } = createLoadedDataApp();
+  const status = { hidden: true, textContent: '' };
+  context.document.getElementById = id => id === 'readyDataStatus' ? status : null;
+  const generation = new Date().toISOString();
+  const newer = new Date(Date.parse(generation) + 60000).toISOString();
+  app.State.latestUpdateAt = generation;
+  context.roundDataRequest = async () => emptyRankingData(generation);
+  context.latestUpdateRequest = async () => ({ lastUpdated: generation });
+  await app.prefetchLatestRoundData(generation);
+  assert.equal(status.hidden, false);
+  context.latestUpdateRequest = async () => ({ lastUpdated: newer });
+  context.roundDataRequest = async () => { throw new Error('offline'); };
+  assert.equal(await app.reloadLatestDataPreferPrefetch(), false);
+  assert.equal(app.State.prefetchedRoundData, null);
+  assert.equal(app.State.pendingPrefetchForUpdateAt, newer);
+  assert.equal(status.hidden, true);
+});
+
+test('Newer watcher notification clears the ready status until its own prefetch completes', async () => {
+  const { app, context } = createLoadedDataApp();
+  const { State } = app;
+  const status = { hidden: true, textContent: '' };
+  context.document.getElementById = id => id === 'readyDataStatus' ? status : null;
+  const generation = new Date().toISOString();
+  const newer = new Date(Date.parse(generation) + 60000).toISOString();
+  State.latestUpdateAt = generation;
+  context.latestUpdateRequest = async () => ({ lastUpdated: generation });
+  context.roundDataRequest = async () => emptyRankingData(generation);
+  await app.prefetchLatestRoundData(generation);
+  assert.equal(status.hidden, false);
+  let finish;
+  context.latestUpdateRequest = async () => ({ lastUpdated: newer });
+  context.roundDataRequest = () => new Promise(resolve => { finish = resolve; });
+  await app.checkUpdate();
+  assert.equal(State.prefetchedRoundData, null);
+  assert.equal(status.hidden, true);
+  assert.equal(State.pendingPrefetchForUpdateAt, newer);
+  finish(emptyRankingData(newer));
+  await State.prefetchInFlight;
+  assert.equal(State.prefetchedForUpdateAt, newer);
+  assert.equal(status.hidden, false);
+});
+
 test('Reload failure preserves loaded data and predictions and reports the fetch error', async () => {
   const { app, context, errors } = createLoadedDataApp();
   const { State } = app;
@@ -618,8 +860,14 @@ test('Reload failure preserves loaded data and predictions and reports the fetch
   assert.match(errors[0], /offline/);
 });
 
-test('Reload rejects malformed integrated data without changing loaded data or prediction links', async () => {
-  for (const records of [undefined, {}, [null]]) {
+test('Reload rejects malformed ranking data without changing loaded data or prediction links', async () => {
+  for (const patch of [
+    { areas: undefined }, { areas: {} }, { areas: [null] },
+    { areas: [{ area: 0, records: [null] }] },
+    { areas: [{ area: 63, records: [] }] },
+    { areas: [{ area: 0, records: [] }, { area: 0, records: [] }] },
+    { fields: ['shopname'], areas: [{ area: 0, records: [[0]] }] }
+  ]) {
     const { app, context, errors } = createLoadedDataApp();
     const { State } = app;
     app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
@@ -630,33 +878,77 @@ test('Reload rejects malformed integrated data without changing loaded data or p
     };
     const generation = new Date().toISOString();
     context.latestUpdateRequest = async () => ({ lastUpdated: generation });
-    context.roundDataRequest = async () => ({ generatedAt: generation, records });
+    context.roundDataRequest = async () => ({ ...emptyRankingData(generation), ...patch });
     assert.equal(await app.reloadLatestDataPreferPrefetch(), false);
     for (const [key, value] of Object.entries(previous)) assert.equal(State[key], value, key);
     assert.equal(errors.length, 1);
-    assert.match(errors[0], /integrated_data\.json.*records/);
+    assert.match(errors[0], /ranking_data\.json.*records/);
   }
 });
 
-test('Applying integrated data rejects missing or invalid generatedAt before updating state', () => {
+test('Applying ranking data rejects missing or invalid generatedAt before updating state', () => {
   const { app } = createLoadedDataApp();
   const { State } = app;
   const generatedAt = State.generatedAt;
   const data = State.all;
   for (const value of [null, '', 'not-a-date']) {
-    assert.throws(() => app.applyRoundDataJson({ generatedAt: value, records: [] }), /generatedAt/);
+    assert.throws(() => app.applyRoundDataJson(emptyRankingData(value)), /generatedAt/);
     assert.equal(State.generatedAt, generatedAt);
     assert.equal(State.all, data);
   }
 });
 
-test('Prefetch rejects malformed integrated data rather than caching it', async () => {
+test('Prefetch rejects malformed ranking data rather than caching it', async () => {
   const { app, context, warnings } = createLoadedDataApp();
   const generation = app.State.latestUpdateAt;
-  context.roundDataRequest = async () => ({ generatedAt: generation, records: null });
+  context.roundDataRequest = async () => ({ ...emptyRankingData(generation), areas: [{ area: 12, records: null }] });
   await app.prefetchLatestRoundData(generation);
   assert.equal(app.State.prefetchedRoundData, null);
-  assert(warnings.some(message => /integrated_data\.json.*records/.test(message)));
+  assert(warnings.some(message => /ranking_data\.json.*records/.test(message)));
+});
+
+test('Applying grouped ranking data restores area numbers and retains order and player fields', () => {
+  const { app } = createLoadedDataApp();
+  app.applyAreaListJson({ areas: [{ area: 12, areaName: '東京' }, { area: 2, areaName: '岩手' }] });
+  app.applyRoundDataJson(buildRankingData({
+    generatedAt: '2026/12/20 19:01:02',
+    records: [
+      { area: 12, name: 'Ａ', shopname: '店', point: 50 },
+      { area: 12, name: 'Ｂ', point: 40 },
+      { area: 2, name: 'Ｃ', point: 30 }
+    ]
+  }));
+  assert.deepEqual(Array.from(app.State.all, p => [p.name, p.area, p.areaName, p.point]), [
+    ['Ａ', 12, '東京', 50], ['Ｂ', 12, '東京', 40], ['Ｃ', 2, '岩手', 30]
+  ]);
+});
+
+test('Ranking encoding preserves prediction candidates and scores', () => {
+  const { app, context } = createLoadedDataApp();
+  const now = Date.now();
+  context.Date = class extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  };
+  const { State } = app;
+  const original = Array.from(State.all, p => ({ ...p, area: 1 }));
+  State.all = original.map(p => ({
+    ...p, normalizedName: context.ViewerUtils.normalize(p.name), areaName: app.getAreaDisplayName(p.area)
+  }));
+  app.applyFilters();
+  app.showMatchingCandidates({ mode: 'matching', saveEvent: false, push: false });
+  const snapshot = () => ({
+    ranked: Array.from(State.matchingRankedAll, p => [p.name, p.__score]),
+    selected: Array.from(State.matchingList, p => [p.name, p.__score])
+  });
+  const expected = snapshot();
+  assert(expected.selected.length > 0);
+  assert(expected.ranked.some(([, score]) => Number.isFinite(score)));
+
+  app.applyRoundDataJson(buildRankingData({ generatedAt: State.generatedAt, records: original }));
+  app.applyFilters();
+  app.showMatchingCandidates({ mode: 'matching', saveEvent: false, push: false });
+  assert.deepEqual(snapshot(), expected);
 });
 
 test('disconnected embedded Viewer logs failed sends and allows explicit copying', async () => {
@@ -822,7 +1114,7 @@ test('Concurrent Reload calls share one operation, one render and a disabled but
   };
   context.roundDataRequest = () => {
     bodyCalls++;
-    return new Promise(resolve => { finish = () => resolve({ generatedAt: generation, records: [] }); });
+    return new Promise(resolve => { finish = () => resolve(emptyRankingData(generation)); });
   };
   const first = app.reloadLatestDataPreferPrefetch();
   const second = app.reloadLatestDataPreferPrefetch();
@@ -850,7 +1142,7 @@ test('Reload waits for a pending prefetch and verifies its generation without an
   context.latestUpdateRequest = async () => ({ lastUpdated: generation });
   context.roundDataRequest = () => {
     bodyCalls++;
-    return new Promise(resolve => { finish = () => resolve({ generatedAt: generation, records: [] }); });
+    return new Promise(resolve => { finish = () => resolve(emptyRankingData(generation)); });
   };
   const prefetch = app.prefetchLatestRoundData(generation);
   const reload = app.reloadLatestDataPreferPrefetch();
@@ -904,7 +1196,7 @@ test('Watcher does not start a competing prefetch while Reload is waiting for da
   context.latestUpdateRequest = async () => ({ lastUpdated: generation });
   context.roundDataRequest = () => {
     calls++;
-    return new Promise(resolve => { finish = () => resolve({ generatedAt: generation, records: [] }); });
+    return new Promise(resolve => { finish = () => resolve(emptyRankingData(generation)); });
   };
   const reload = app.reloadLatestDataPreferPrefetch();
   await new Promise(resolve => setImmediate(resolve));
@@ -947,7 +1239,7 @@ test('Reload rejects an internally consistent old generation and never downgrade
   State.latestUpdateAt = older;
   context.setTimeout = callback => { queueMicrotask(callback); return 0; };
   context.latestUpdateRequest = async () => ({ lastUpdated: older });
-  context.roundDataRequest = async () => ({ generatedAt: older, records: [] });
+  context.roundDataRequest = async () => emptyRankingData(older);
   assert.equal(await app.reloadLatestDataPreferPrefetch(), false);
   assert.equal(State.generatedAt, generatedAt);
   assert.equal(State.all, data);
@@ -959,7 +1251,7 @@ test('A newer observation during prefetch keeps pending generation and discards 
   const generation = app.State.latestUpdateAt;
   let finish;
   context.roundDataRequest = () => new Promise(resolve => {
-    finish = () => resolve({ generatedAt: generation, records: [] });
+    finish = () => resolve(emptyRankingData(generation));
   });
   const prefetch = app.prefetchLatestRoundData(generation);
   const newer = new Date().toISOString();
@@ -983,14 +1275,14 @@ test('Real data loader records shared request IDs and successful Reload timing i
     }
     calls++;
     return new Promise(resolve => {
-      finish = () => resolve({ ok: true, status: 200, json: async () => ({ generatedAt: generation, records: [] }) });
+      finish = () => resolve({ ok: true, status: 200, json: async () => emptyRankingData(generation) });
     });
   };
   const first = app.fetchRoundDataJson({ purpose: 'prefetch', expectedGeneration: generation });
   const second = app.fetchRoundDataJson({ purpose: 'reload', expectedGeneration: generation });
   finish();
   await Promise.all([first, second]);
-  const bodyLogs = records.filter(r => r.message === 'data-fetch' && r.path === 'integrated_data.json');
+  const bodyLogs = records.filter(r => r.message === 'data-fetch' && r.path === 'ranking_data.json');
   assert.equal(calls, 1);
   assert.equal(bodyLogs.length, 2);
   assert.equal(bodyLogs[0].result, 'shared');

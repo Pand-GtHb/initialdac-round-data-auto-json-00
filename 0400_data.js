@@ -27,13 +27,79 @@
 
   const DEFAULT_TIMEOUTS = Object.freeze({
     "latest_update.json": 8000,
-    "integrated_data.json": 60000,
+    "ranking_data.json": 60000,
     default: 10000
   });
 
   const MAX_RETRY = 3;
+  const RANKING_DICTIONARY_FIELDS = ["shopname", "mytitleId", "prideId", "onlineBattleRankId"];
   let nextRequestId = 0;
   const inFlightRequests = new Map();
+
+  function decodeRankingData(json) {
+    const invalid = () => { throw new Error("ranking_data.json の形式または records が不正です"); };
+    if (!json || json.formatVersion !== 1 || !Array.isArray(json.fields) ||
+        json.fields.some(field => typeof field !== "string" || !field || field === "area") ||
+        new Set(json.fields).size !== json.fields.length ||
+        !json.dictionaries || typeof json.dictionaries !== "object" || Array.isArray(json.dictionaries) ||
+        Object.keys(json.dictionaries).length !== RANKING_DICTIONARY_FIELDS.length ||
+        RANKING_DICTIONARY_FIELDS.some(field =>
+          !Object.hasOwn(json.dictionaries, field) || !Array.isArray(json.dictionaries[field])) ||
+        !Array.isArray(json.areas)) {
+      invalid();
+    }
+
+    const dictionaryFields = new Set(RANKING_DICTIONARY_FIELDS);
+    const dictionariesByIndex = json.fields.map(field =>
+      dictionaryFields.has(field) ? json.dictionaries[field] : null
+    );
+    const seenAreas = new Set();
+    const decoded = [];
+    for (const group of json.areas) {
+      if (!group || !Number.isInteger(group.area) || group.area < 0 || group.area > 62 ||
+          seenAreas.has(group.area) || !Array.isArray(group.records)) {
+        invalid();
+      }
+      seenAreas.add(group.area);
+      for (const row of group.records) {
+        if (!Array.isArray(row) || (row.length !== json.fields.length && row.length !== json.fields.length + 1)) {
+          invalid();
+        }
+        let missing = null;
+        if (row.length > json.fields.length) {
+          const missingIndexes = row[json.fields.length];
+          if (!Array.isArray(missingIndexes) || !missingIndexes.length) invalid();
+          missing = new Set();
+          for (const index of missingIndexes) {
+            if (!Number.isInteger(index) || index < 0 || index >= json.fields.length ||
+                missing.has(index) || row[index] !== null) invalid();
+            missing.add(index);
+          }
+        }
+        const record = {};
+        for (let index = 0; index < json.fields.length; index++) {
+          if (missing?.has(index)) continue;
+          const field = json.fields[index];
+          let value = row[index];
+          const dictionary = dictionariesByIndex[index];
+          if (dictionary !== null) {
+            if (!Number.isSafeInteger(value) || value < 0 || value >= dictionary.length) invalid();
+            value = dictionary[value];
+          }
+          if (field === "__proto__") {
+            Object.defineProperty(record, field, {
+              value, writable: true, enumerable: true, configurable: true
+            });
+          } else {
+            record[field] = value;
+          }
+        }
+        record.area = group.area;
+        decoded.push(record);
+      }
+    }
+    return decoded;
+  }
 
   function getTimeoutForPath(path, customTimeouts = {}) {
     if (Number.isFinite(customTimeouts[path])) {
@@ -217,7 +283,7 @@
   }
 
   async function fetchRoundDataJson(options = {}) {
-    return fetchSharedJSON("integrated_data.json", options);
+    return fetchSharedJSON("ranking_data.json", options);
   }
 
   return {
@@ -226,6 +292,7 @@
     MAX_RETRY,
     getDefaultBaseUrl,
     getTimeoutForPath,
+    decodeRankingData,
     fetchJSON,
     fetchAreaListJson,
     fetchLatestRoundJson,

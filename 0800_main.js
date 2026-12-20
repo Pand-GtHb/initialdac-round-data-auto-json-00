@@ -20,6 +20,7 @@
 
   const App = ViewerApp || (typeof globalThis !== "undefined" ? globalThis.ViewerApp : {});
   const UI = ViewerUI || (typeof globalThis !== "undefined" ? globalThis.ViewerUI : {});
+  const AUTO_UPDATE_STORAGE_KEY = "initialdac_viewer_auto_update_v1";
 
   const {
     State = (typeof globalThis !== "undefined" ? globalThis.State : {}),
@@ -40,6 +41,7 @@
     renderSummary = (typeof globalThis !== "undefined" ? globalThis.renderSummary : () => {}),
     renderDetailTable = (typeof globalThis !== "undefined" ? globalThis.renderDetailTable : () => {}),
     renderAreaDetailTable = (typeof globalThis !== "undefined" ? globalThis.renderAreaDetailTable : () => {}),
+    logWarn = (typeof globalThis !== "undefined" ? globalThis.logWarn : console.warn),
     logError = (typeof globalThis !== "undefined" ? globalThis.logError : console.error)
   } = UI;
 
@@ -73,6 +75,11 @@ async function bootstrap() {
     const reloadBtn =
       document.getElementById(
         "reloadBtn"
+      );
+
+    const reloadControl =
+      document.getElementById(
+        "reloadControl"
       );
 
     const filterBtn =
@@ -156,6 +163,31 @@ async function bootstrap() {
     /* =====================================
      * Reload
      * ===================================== */
+
+    const autoUpdateCheckbox = document.getElementById("autoUpdateCheckbox");
+    if (autoUpdateCheckbox) {
+      let enabled = true;
+      try {
+        const saved = globalThis.localStorage.getItem(AUTO_UPDATE_STORAGE_KEY);
+        if (saved === "false") {
+          enabled = false;
+        } else if (saved !== null && saved !== "true") {
+          logWarn("自動更新の保存設定が不正なため、ONで起動します");
+        }
+      } catch (error) {
+        logError(`自動更新の設定を読み込めません。ONで起動します：${error.message}`);
+      }
+      App.setAutoUpdateEnabled(enabled);
+      autoUpdateCheckbox.checked = enabled;
+      autoUpdateCheckbox.addEventListener("change", () => {
+        App.setAutoUpdateEnabled(autoUpdateCheckbox.checked);
+        try {
+          globalThis.localStorage.setItem(AUTO_UPDATE_STORAGE_KEY, String(autoUpdateCheckbox.checked));
+        } catch (error) {
+          logError(`自動更新の設定を保存できません。この画面でのみ有効です：${error.message}`);
+        }
+      });
+    }
 
     if (reloadBtn) {
 
@@ -308,9 +340,9 @@ async function bootstrap() {
 
       if (
         primaryRow &&
-        reloadBtn?.parentElement === primaryRow
+        reloadControl?.parentElement === primaryRow
       ) {
-        primaryRow.appendChild(reloadBtn);
+        primaryRow.appendChild(reloadControl);
         primaryRow.appendChild(matchingBtn);
         primaryRow.appendChild(matchingOffsetSelect);
 

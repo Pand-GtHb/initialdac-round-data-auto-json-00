@@ -39,6 +39,14 @@ jobs:
       - name: Assemble Pages site
         run: |
           cp generated/integrated_data.json site/integrated_data.json
+          if [ -f generated/ranking_data.json ] &&
+            jq -e '.formatVersion == 1' generated/ranking_data.json > /dev/null &&
+            [ "$(jq -r '.generatedAt' generated/ranking_data.json)" = "$(jq -r '.generatedAt' generated/integrated_data.json)" ]; then
+            cp generated/ranking_data.json site/ranking_data.json
+          else
+            echo "Generating ranking_data.json from the current integrated data"
+            node site/tools/build-ranking-data.js generated/integrated_data.json > site/ranking_data.json
+          fi
           cp generated/latest_update.json site/latest_update.json
           cp generated/latest_round.json site/latest_round.json
           rm -rf site/.git

@@ -864,7 +864,7 @@ function ensureAreaSummaryStyles() {
       width: 100%;
     }
 
-    .matching-primary-row > #reloadBtn,
+    .matching-primary-row > #reloadControl,
     .matching-primary-row > #matchingBtn,
     .matching-primary-row > #matchingOffsetSelect {
       box-sizing: border-box;
@@ -1129,16 +1129,6 @@ function ensureAreaSummaryStyles() {
       .matching-primary-row > button,
       .summary-mode-nav > button {
         font-size: 13px !important;
-      }
-
-      .matching-primary-row > #reloadBtn {
-        padding-top: 6px;
-        padding-bottom: 6px;
-        line-height: 18px;
-      }
-
-      .reload-button-label {
-        display: block;
       }
 
       #reloadViewerTime {

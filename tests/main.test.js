@@ -106,3 +106,119 @@ test('bootstrap gates matching until ready and reports initialization failure', 
     if (fail) assert.match(messages[0], /invalid config/);
   }
 });
+
+async function createAutoUpdateMain(storage, errors = [], warnings = []) {
+  let change;
+  const checkbox = {
+    checked: true,
+    addEventListener: (type, handler) => { if (type === 'change') change = handler; }
+  };
+  const state = {};
+  const context = vm.createContext({
+    console, localStorage: storage,
+    document: {
+      readyState: 'loading',
+      addEventListener() {},
+      getElementById: id => id === 'autoUpdateCheckbox' ? checkbox : null
+    },
+    history: { replaceState() {}, pushState() {} },
+    ViewerApp: {
+      STATE: { SUMMARY: 'summary' }, State: state,
+      setAutoUpdateEnabled: enabled => { state.autoUpdateEnabled = enabled; },
+      ensureReloadViewerTime() {}, init: async () => {}
+    },
+    ViewerUI: {
+      logError: message => errors.push(message),
+      logWarn: message => warnings.push(message)
+    }
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '0800_main.js'), 'utf8'), context);
+  await context.ViewerMain.bootstrap();
+  return { checkbox, state, change: checked => { checkbox.checked = checked; change(); } };
+}
+
+test('Auto-update defaults ON and retains OFF and ON settings across startup', async () => {
+  const values = {};
+  const storage = {
+    getItem: key => values[key] ?? null,
+    setItem: (key, value) => { values[key] = value; }
+  };
+  const first = await createAutoUpdateMain(storage);
+  assert.equal(first.checkbox.checked, true);
+  assert.equal(first.state.autoUpdateEnabled, true);
+  first.change(false);
+  assert.equal(first.state.autoUpdateEnabled, false);
+  const second = await createAutoUpdateMain(storage);
+  assert.equal(second.checkbox.checked, false);
+  assert.equal(second.state.autoUpdateEnabled, false);
+  second.change(true);
+  const third = await createAutoUpdateMain(storage);
+  assert.equal(third.checkbox.checked, true);
+  assert.equal(third.state.autoUpdateEnabled, true);
+});
+
+test('Auto-update reports storage errors and keeps the selected session setting', async () => {
+  const errors = [];
+  const storage = {
+    getItem: () => { throw new Error('read blocked'); },
+    setItem: () => { throw new Error('write blocked'); }
+  };
+  const control = await createAutoUpdateMain(storage, errors);
+  assert.equal(control.checkbox.checked, true);
+  assert.match(errors[0], /読み込めません.*read blocked/);
+  control.change(false);
+  assert.equal(control.state.autoUpdateEnabled, false);
+  assert.match(errors[1], /保存できません.*write blocked/);
+});
+
+test('Reload control remains in the matching row and checkbox changes do not reload', async () => {
+  let reloads = 0;
+  let onChange;
+  const row = {
+    children: [],
+    classList: { add() {} },
+    appendChild(element) {
+      this.children = this.children.filter(child => child !== element);
+      this.children.push(element);
+      element.parentElement = this;
+    }
+  };
+  const reloadControl = { id: 'reloadControl', parentElement: row };
+  const reloadBtn = { id: 'reloadBtn', parentElement: reloadControl, classList: { remove() {} }, style: {} };
+  const matchingBtn = {
+    id: 'matchingBtn', parentElement: row,
+    insertAdjacentElement: (_position, element) => row.appendChild(element)
+  };
+  row.children = [reloadControl, matchingBtn];
+  const checkbox = { checked: true, addEventListener: (_type, handler) => { onChange = handler; } };
+  const elements = {
+    reloadControl, reloadBtn, matchingBtn, autoUpdateCheckbox: checkbox,
+    searchInput: { addEventListener() {} }, unmatchedMemoBtn: {}
+  };
+  const state = {};
+  const context = vm.createContext({
+    console, localStorage: { getItem: () => null, setItem() {} },
+    document: {
+      readyState: 'loading', addEventListener() {},
+      getElementById: id => elements[id] || null,
+      createElement: () => ({ setAttribute() {}, addEventListener() {} })
+    },
+    history: { replaceState() {}, pushState() {} },
+    ViewerApp: {
+      STATE: { SUMMARY: 'summary' }, State: state,
+      setAutoUpdateEnabled: enabled => { state.autoUpdateEnabled = enabled; },
+      reloadLatestDataPreferPrefetch: async () => { reloads++; },
+      ensureReloadViewerTime() {}, init: async () => {}
+    },
+    ViewerUI: {}
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '0800_main.js'), 'utf8'), context);
+  await context.ViewerMain.bootstrap();
+  assert.deepEqual(row.children.map(element => element.id), ['reloadControl', 'matchingBtn', 'matchingOffsetSelect']);
+  checkbox.checked = false;
+  onChange();
+  assert.equal(state.autoUpdateEnabled, false);
+  assert.equal(reloads, 0);
+  await reloadBtn.onclick();
+  assert.equal(reloads, 1);
+});

@@ -161,6 +161,18 @@ jobs:
           mv integrated_data.min.json integrated_data.json
           echo "✓ Minify succeeded (${MINIFIED_SIZE} bytes)"
 
+      # エリア番号をグループごとに保持し、旧Viewer用JSONと同一世代で公開する。
+      - name: Generate ranking data
+        run: |
+          node tools/build-ranking-data.js integrated_data.json > ranking_data.json
+          jq -e '
+            .formatVersion == 1 and
+            (.generatedAt | type == "string" and length > 0) and
+            (.areas | type == "array" and length > 0) and
+            ([.areas[].records | length] | add > 0)
+          ' ranking_data.json > /dev/null
+          echo "✓ ranking_data.json generated ($(stat -c%s ranking_data.json) bytes)"
+
       # ▼ ⑥ latest_update.json（integrated_data.json の generatedAt から生成）
       - name: Extract generatedAt and generate latest_update.json
         run: |
@@ -201,8 +213,8 @@ jobs:
 
             if git fetch origin data 2>&1 &&
               git -C "$DATA_WORKTREE" reset --hard origin/data 2>&1; then
-              cp integrated_data.json latest_update.json "$DATA_WORKTREE/"
-              git -C "$DATA_WORKTREE" add integrated_data.json latest_update.json
+              cp integrated_data.json ranking_data.json latest_update.json "$DATA_WORKTREE/"
+              git -C "$DATA_WORKTREE" add integrated_data.json ranking_data.json latest_update.json
 
               if git -C "$DATA_WORKTREE" diff --cached --quiet; then
                 echo "ℹ Generated files are already up to date on origin/data"
@@ -212,7 +224,7 @@ jobs:
               fi
 
               git -C "$DATA_WORKTREE" commit \
-                -m "Auto update integrated_data.json & latest_update.json (round ${{ steps.round.outputs.round }})"
+                -m "Auto update ranking data & latest_update.json (round ${{ steps.round.outputs.round }})"
 
               if git -C "$DATA_WORKTREE" push origin HEAD:data 2>&1; then
                 echo "✓ Push to data succeeded"

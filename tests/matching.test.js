@@ -1038,6 +1038,23 @@ test("selectNormalCandidatesBySlots selects candidates and records plan to State
   assert.ok(selected.every(c => c.__slotBucket));
 });
 
+test("cross-bucket ranks preserve input order, ties and score details", () => {
+  const { assignCandidateCrossBucketRanks } = createMatchingContext().ViewerMatching;
+  const low = { __detail: { tierProbability: 0.2, effectivePhaseScore: 1 } };
+  const first = { __detail: { tierProbability: 0.5, effectivePhaseScore: 1 } };
+  const second = { __detail: { tierProbability: 0.5, effectivePhaseScore: 1 } };
+  const missing = {};
+  const candidates = [low, first, second, missing];
+
+  assignCandidateCrossBucketRanks(candidates);
+
+  assert.deepEqual(candidates, [low, first, second, missing]);
+  assert.deepEqual(candidates.map(p => p.__crossBucketRank), [3, 1, 2, 4]);
+  assert.deepEqual(candidates.map(p => p.__crossBucketScore), [0.2, 0.5, 0.5, 0]);
+  assert.equal(first.__detail.crossBucketRank, 1);
+  assert.equal(first.__detail.crossBucketScore, 0.5);
+});
+
 test("selectCrossBucketCandidates excludes already-selected and picks highest cross-bucket score", () => {
   const context = createMatchingContext();
   const { selectCrossBucketCandidates } = context.ViewerMatching;

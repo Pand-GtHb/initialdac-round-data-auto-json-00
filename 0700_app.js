@@ -64,7 +64,6 @@
   } = ViewerDomain || {};
 
   const {
-    LOG_STORAGE_KEYS,
     LOG_STORAGE_LIMITS,
     LOG_STORE,
     buildDailyKey,
@@ -82,6 +81,7 @@
   const {
     PRODUCTION_BASE_URL,
     fetchJSON,
+    decodeRankingData,
     fetchAreaListJson,
     fetchLatestRoundJson,
     fetchLatestUpdateJson: requestLatestUpdateJson,
@@ -690,6 +690,7 @@ const State = {
   updateCheckRunning: false,
   updateWatchVisibilityHandler: null,
   updateWatchActiveWindowKey: "",
+  autoUpdateEnabled: true,
   pendingPrefetchForUpdateAt: "",
   prefetchedRoundData: null,
   prefetchedForUpdateAt: "",
@@ -965,21 +966,52 @@ function updateReloadViewerTime() {
   timeEl.setAttribute("aria-label", timeEl.title);
 }
 
+function updateReadyDataStatus() {
+  const status = document.getElementById("readyDataStatus");
+  if (!status) return;
+  const generatedAt = State.prefetchedRoundData?.generatedAt;
+  status.hidden = !generatedAt;
+  status.textContent = generatedAt
+    ? `新データ取得済み：${generatedAt}（${State.autoUpdateEnabled ? "次の予測に反映" : "RELOADで反映"}）`
+    : "";
+}
+
+function setAutoUpdateEnabled(enabled) {
+  State.autoUpdateEnabled = enabled;
+  updateReadyDataStatus();
+}
+
+function discardOutdatedPrefetch() {
+  const readyTime = parseDateJST(State.prefetchedRoundData?.generatedAt)?.getTime();
+  const latestTime = parseDateJST(State.latestUpdateAt)?.getTime();
+  if (Number.isFinite(readyTime) && Number.isFinite(latestTime) && readyTime < latestTime) {
+    State.prefetchedRoundData = null;
+    State.prefetchedForUpdateAt = "";
+    updateReadyDataStatus();
+  }
+}
+
 function ensureReloadViewerTime() {
   const button = document.getElementById("reloadBtn");
   if (!button) return;
   if (!document.getElementById("reloadViewerTime")) {
-    button.textContent = "⌚ ";
+    button.textContent = "";
+    const timeGroup = document.createElement("span");
+    timeGroup.className = "reload-viewer-time-group";
+    timeGroup.textContent = "⌚ ";
     const timeEl = document.createElement("span");
     timeEl.id = "reloadViewerTime";
     timeEl.setAttribute("aria-live", "polite");
-    button.appendChild(timeEl);
+    timeGroup.appendChild(timeEl);
+    button.appendChild(timeGroup);
+    button.appendChild(document.createTextNode(" "));
     const labelEl = document.createElement("span");
     labelEl.className = "reload-button-label";
-    labelEl.textContent = "　🔄 RELOAD";
+    labelEl.textContent = "RELOAD";
     button.appendChild(labelEl);
   }
   updateReloadViewerTime();
+  updateReadyDataStatus();
 }
 
 
@@ -1296,20 +1328,16 @@ function applyScoringConfigJson(
 ========================================================= */
 function validateRoundDataJson(json) {
   if (!Number.isFinite(parseDateJST(json?.generatedAt)?.getTime())) {
-    throw new Error("integrated_data.json の generatedAt が不正です");
+    throw new Error("ranking_data.json の generatedAt が不正です");
   }
-  if (!Array.isArray(json?.records) ||
-      json.records.some(record => !record || typeof record !== "object" || Array.isArray(record))) {
-    throw new Error("integrated_data.json の records が不正です");
-  }
+  return decodeRankingData(json);
 }
 
 function applyRoundDataJson(
   json,
   options = {}
 ) {
-  validateRoundDataJson(json);
-  const records = json.records.map(p => ({
+  const records = validateRoundDataJson(json).map(p => ({
     ...p,
     normalizedName: normalize(p.name),
     areaName: getAreaDisplayName(p.area)
@@ -1366,7 +1394,7 @@ function applyRoundDataJson(
       : "-";
 
   log(
-    `integrated_data.json 読み込み完了 (${State.all.length}件：${genTime})`
+    `ranking_data.json 読み込み完了 (${State.all.length}件：${genTime})`
   );
 
   if (
@@ -1735,7 +1763,7 @@ async function prefetchLatestRoundData(
           await fetchRoundDataJson({
             purpose: "prefetch", expectedGeneration: lastUpdatedValue
           });
-        validateRoundDataJson(json);
+        const records = validateRoundDataJson(json);
 
         const expectedTime =
           parseDateJST(lastUpdatedValue)?.getTime();
@@ -1764,6 +1792,35 @@ async function prefetchLatestRoundData(
           return;
         }
 
+        const afterJson = await fetchLatestUpdateJson({
+          purpose: "prefetch-after", fresh: true
+        });
+        const afterValue = afterJson?.lastUpdated ?? afterJson?.latestUpdateAt ?? "";
+        const afterTime = parseDateJST(afterValue)?.getTime();
+        if (!Number.isFinite(afterTime)) {
+          throw new Error("先読み後の更新時刻が不正です");
+        }
+        const knownTime = parseDateJST(State.latestUpdateAt)?.getTime();
+        const loadedTime = parseDateJST(State.generatedAt)?.getTime();
+        if (afterTime !== generatedTime ||
+            (Number.isFinite(knownTime) && knownTime > generatedTime)) {
+          if (afterTime > generatedTime &&
+              (!Number.isFinite(knownTime) || afterTime > knownTime) &&
+              (!Number.isFinite(loadedTime) || afterTime > loadedTime)) {
+            State.latestUpdateAt = String(afterValue);
+            State.pendingPrefetchForUpdateAt = String(afterValue);
+            discardOutdatedPrefetch();
+            logWarn(`先読み中に新世代を検知：${afterValue}。監視窓内で再試行します`);
+          } else {
+            logWarn(`先読み世代不一致：取得=${json.generatedAt} / 公開=${afterValue}。監視窓内で再試行します`);
+          }
+          return;
+        }
+        if (Number.isFinite(loadedTime) && loadedTime >= generatedTime) {
+          log("先読みした世代は既に読み込み済みです");
+          return;
+        }
+
         State.prefetchedRoundData =
           json;
 
@@ -1771,6 +1828,7 @@ async function prefetchLatestRoundData(
           lastUpdatedValue;
         State.pendingPrefetchForUpdateAt =
           "";
+        updateReadyDataStatus();
 
         const elapsed =
           Math.round(
@@ -1778,12 +1836,8 @@ async function prefetchLatestRoundData(
             startedAt
           );
 
-        const count =
-          json?.records?.length ??
-          0;
-
         log(
-          `先読み成功:${count}件 通信時間:${elapsed}ms`
+          `先読み成功:${records.length}件 通信時間:${elapsed}ms`
         );
 
       } catch (e) {
@@ -1807,6 +1861,30 @@ async function prefetchLatestRoundData(
     })();
 
   return State.prefetchInFlight;
+}
+
+function applyReadyPrefetchedRoundData() {
+  const json = State.prefetchedRoundData;
+  if (!State.autoUpdateEnabled || !json || State.reloadInFlight) return false;
+  const generatedTime = parseDateJST(json.generatedAt)?.getTime();
+  const readyTime = parseDateJST(State.prefetchedForUpdateAt)?.getTime();
+  const latestTime = parseDateJST(State.latestUpdateAt)?.getTime();
+  const loadedTime = parseDateJST(State.generatedAt)?.getTime();
+  if (!Number.isFinite(generatedTime) || generatedTime !== readyTime ||
+      generatedTime !== latestTime ||
+      (Number.isFinite(loadedTime) && generatedTime <= loadedTime)) {
+    return false;
+  }
+
+  applyRoundDataJson(json);
+  applyFilters();
+  buildSummary();
+  State.prefetchedRoundData = null;
+  State.prefetchedForUpdateAt = "";
+  State.pendingPrefetchForUpdateAt = "";
+  updateReadyDataStatus();
+  log(`先読みデータを予測に反映：generatedAt=${json.generatedAt}`);
+  return true;
 }
 
 /* =========================================================
@@ -1949,6 +2027,7 @@ async function performLatestDataReload() {
       ) {
         State.prefetchedRoundData = null;
         State.prefetchedForUpdateAt = "";
+        updateReadyDataStatus();
       }
 
       State.pendingPrefetchForUpdateAt =
@@ -1985,6 +2064,7 @@ async function performLatestDataReload() {
     State.pendingPrefetchForUpdateAt = "";
     State.prefetchedRoundData = null;
     State.prefetchedForUpdateAt = "";
+    updateReadyDataStatus();
 
     /* =====================================
      * 再集計
@@ -2028,6 +2108,7 @@ async function performLatestDataReload() {
       const currentTime = parseDateJST(State.latestUpdateAt)?.getTime();
       if (!Number.isFinite(currentTime) || observedTime >= currentTime) {
         State.latestUpdateAt = latestObserved;
+        discardOutdatedPrefetch();
       }
 
       if (isIntegratedDataBehindLatestUpdate()) {
@@ -2182,6 +2263,7 @@ async function checkUpdate() {
       ) {
         State.prefetchedRoundData = null;
         State.prefetchedForUpdateAt = "";
+        updateReadyDataStatus();
       }
     }
     State.latestUpdateAt = latest;
@@ -8579,6 +8661,8 @@ function showMatchingCandidates(
       ? "preview"
       : "matching";
 
+  applyReadyPrefetchedRoundData();
+
   const offsetSec =
     Number(
       normalizedOptions.offsetSec
@@ -8971,7 +9055,7 @@ async function init() {
     "latest_update.json",
     "historical_matchup_distribution.json",
     "scoring_config.json",
-    "integrated_data.json"
+    "ranking_data.json"
   ];
   const initialResults =
     await settleInitialJsonRequests([
@@ -9039,7 +9123,7 @@ async function init() {
           roundDataLoaded = true;
         } catch (error) {
           logError(
-            "integrated_data.json の取得に失敗：" +
+            "ranking_data.json の取得に失敗：" +
             error.message
           );
           State.generatedAt = "";
@@ -9151,6 +9235,7 @@ async function init() {
     parseDateJST,
     formatYMDHM,
     updateReloadViewerTime,
+    setAutoUpdateEnabled,
     ensureReloadViewerTime,
     computeSampleTrust,
     getPhaseLambda,

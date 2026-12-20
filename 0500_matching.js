@@ -1666,9 +1666,9 @@
 
   function assignCandidateCrossBucketRanks(candidates) {
     [...(candidates ?? [])]
-      .sort((a, b) => getCandidateCrossBucketScore(b) - getCandidateCrossBucketScore(a))
-      .forEach((player, index) => {
-        const score = getCandidateCrossBucketScore(player);
+      .map(player => ({ player, score: getCandidateCrossBucketScore(player) }))
+      .sort((a, b) => b.score - a.score)
+      .forEach(({ player, score }, index) => {
         player.__crossBucketScore = score;
         player.__crossBucketRank = index + 1;
         if (player.__detail) {

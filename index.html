@@ -27,6 +27,12 @@ body {
     white-space: nowrap;
 }
 .record-link-status[hidden] { display: none; }
+.ready-data-status {
+    margin: 4px 0;
+    color: #075a41;
+    font-size: 0.85em;
+}
+.ready-data-status[hidden] { display: none; }
 body::before {
     content: "";
     position: fixed;
@@ -265,6 +271,80 @@ td.center { text-align:center; }
     width: 100%;
 }
 
+#reloadControl {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    height: 48px;
+}
+
+#reloadControl > #reloadBtn {
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    padding: 3px 72px 3px 2px;
+    font-size: 15px;
+    line-height: 18px;
+    white-space: normal;
+}
+
+#reloadControl .reload-viewer-time-group {
+    display: inline-block;
+    white-space: nowrap;
+}
+
+#reloadControl .reload-button-label {
+    display: inline-block;
+    white-space: nowrap;
+    font-size: clamp(11px, calc(3.75vw - 3.125px), 15px);
+    line-height: 18px;
+}
+
+#reloadControl .reload-button-label::before {
+    content: "🔄 ";
+}
+
+@media (max-width: 380px) {
+    #reloadControl .reload-button-label::before {
+        content: none;
+    }
+}
+
+.auto-update-control {
+    position: absolute;
+    bottom: 4px;
+    right: max(4px, calc((100% - 232px) / 2));
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    color: #fff;
+    font-size: clamp(10px, 2.8vw, 15px);
+    line-height: 18px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.auto-update-control input {
+    width: 12px;
+    height: 12px;
+    margin: 0;
+}
+
+@media (max-width: 350px) {
+    .main-btn-group.matching-primary-row {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 4.25rem;
+    }
+}
+
+@media (min-width: 605px) {
+    .auto-update-control {
+        top: 50%;
+        bottom: auto;
+        transform: translateY(-50%);
+    }
+}
+
 .btn-primary {
     flex: 1;
     padding: 12px 6px;
@@ -473,7 +553,7 @@ td.center { text-align:center; }
 
 <body>
 
-<h2>DAC Data Viewer <small>VAE</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
+<h2>DAC Data Viewer <small>VAF</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
 
 <div id="viewer-filter-panel">
 
@@ -553,9 +633,14 @@ td.center { text-align:center; }
 
 <!-- 各種ボタン（スマホ最優先レイアウト） -->
 <div class="main-btn-group">
-  <button id="reloadBtn" class="btn-primary">🔄 RELOAD</button>
+  <div id="reloadControl">
+    <button id="reloadBtn" class="btn-primary">🔄 RELOAD</button>
+    <label class="auto-update-control" title="自動更新"><input id="autoUpdateCheckbox" type="checkbox" aria-label="自動更新" checked>AUTO</label>
+  </div>
   <button id="matchingBtn" class="btn-primary btn-matching">⚔️ MATCHING</button>
 </div>
+
+<div id="readyDataStatus" class="ready-data-status" role="status" aria-live="polite" hidden></div>
 
 <div id="searchRow">
 
@@ -612,11 +697,11 @@ td.center { text-align:center; }
 <script src="0100_utils.js?cb=20"></script>
 <script src="0200_domain.js?cb=35"></script>
 <script src="0300_persistence.js?cb=27"></script>
-<script src="0400_data.js?cb=20"></script>
-<script src="0500_matching.js?cb=43"></script>
-<script src="0600_ui.js?cb=50"></script>
-<script src="0700_app.js?cb=65"></script>
-<script src="0800_main.js?cb=36"></script>
+<script src="0400_data.js?cb=23"></script>
+<script src="0500_matching.js?cb=44"></script>
+<script src="0600_ui.js?cb=52"></script>
+<script src="0700_app.js?cb=73"></script>
+<script src="0800_main.js?cb=38"></script>
 
 </body>
 </html>
