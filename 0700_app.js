@@ -691,9 +691,11 @@ const State = {
   updateWatchVisibilityHandler: null,
   updateWatchActiveWindowKey: "",
   autoUpdateEnabled: true,
+  autoUpdateApplyFailed: false,
   pendingPrefetchForUpdateAt: "",
   prefetchedRoundData: null,
   prefetchedForUpdateAt: "",
+  matchingNoticeForUpdateAt: "",
   prefetchInFlight: null,
   reloadInFlight: null,
 
@@ -751,6 +753,7 @@ function isCurrentView(view) {
 function setCurrentView(view) {
   if (view !== STATE.MATCHING) stopMonitor();
   State.currentView = view;
+  updateReadyDataStatus();
 }
 
 function stopMonitor() {
@@ -861,6 +864,7 @@ function syncMyRankSelection(
       evaluationTimeMs: null,
       offsetSec: 0
     };
+    updateReadyDataStatus();
   }
 
   return State.myRankKey;
@@ -966,14 +970,32 @@ function updateReloadViewerTime() {
   timeEl.setAttribute("aria-label", timeEl.title);
 }
 
+function isMatchingResultDisplayed() {
+  return State.currentView === STATE.MATCHING &&
+    State.matchingContext?.mode === "matching" &&
+    Number.isFinite(State.matchingContext?.clickedAtMs);
+}
+
 function updateReadyDataStatus() {
-  const status = document.getElementById("readyDataStatus");
+  const status = document.getElementById("matchingUpdateStatus");
   if (!status) return;
   const generatedAt = State.prefetchedRoundData?.generatedAt;
-  status.hidden = !generatedAt;
-  status.textContent = generatedAt
+  const visible = Boolean(
+    generatedAt &&
+    State.matchingNoticeForUpdateAt === State.prefetchedForUpdateAt &&
+    isMatchingResultDisplayed()
+  );
+  status.hidden = !visible;
+  status.title = visible
     ? `新データ取得済み：${generatedAt}（${State.autoUpdateEnabled ? "次の予測に反映" : "RELOADで反映"}）`
     : "";
+}
+
+function setReloadUpdateAlert(failed) {
+  const button = document.getElementById("reloadBtn");
+  if (button) {
+    button.classList[failed || State.autoUpdateApplyFailed ? "add" : "remove"]("update-alert");
+  }
 }
 
 function setAutoUpdateEnabled(enabled) {
@@ -1400,20 +1422,7 @@ function applyRoundDataJson(
   if (
     resetReloadButton
   ) {
-
-    const btn =
-      document.getElementById(
-        "reloadBtn"
-      );
-
-    if (btn) {
-
-      btn.classList.remove(
-        "update-alert"
-      );
-
-      btn.style.cssText = "";
-    }
+    setReloadUpdateAlert(false);
   }
 }
 
@@ -1775,6 +1784,7 @@ async function prefetchLatestRoundData(
           !Number.isFinite(generatedTime) ||
           generatedTime !== expectedTime
         ) {
+          setReloadUpdateAlert(true);
           logWarn(
             `先読み世代不一致：期待=${lastUpdatedValue} / ` +
             `取得=${json?.generatedAt ?? "none"}。監視窓内で再試行します`
@@ -1785,6 +1795,7 @@ async function prefetchLatestRoundData(
         const latestTime =
           parseDateJST(State.latestUpdateAt)?.getTime();
         if (Number.isFinite(latestTime) && latestTime > generatedTime) {
+          if (isIntegratedDataBehindLatestUpdate()) setReloadUpdateAlert(true);
           logWarn(
             `先読み中に新世代を検知：取得=${json.generatedAt} / ` +
             `最新=${State.latestUpdateAt}。旧世代は保持しません`
@@ -1804,6 +1815,9 @@ async function prefetchLatestRoundData(
         const loadedTime = parseDateJST(State.generatedAt)?.getTime();
         if (afterTime !== generatedTime ||
             (Number.isFinite(knownTime) && knownTime > generatedTime)) {
+          if (isIntegratedDataBehindLatestUpdate() || afterTime > loadedTime) {
+            setReloadUpdateAlert(true);
+          }
           if (afterTime > generatedTime &&
               (!Number.isFinite(knownTime) || afterTime > knownTime) &&
               (!Number.isFinite(loadedTime) || afterTime > loadedTime)) {
@@ -1817,6 +1831,7 @@ async function prefetchLatestRoundData(
           return;
         }
         if (Number.isFinite(loadedTime) && loadedTime >= generatedTime) {
+          if (!isIntegratedDataBehindLatestUpdate()) setReloadUpdateAlert(false);
           log("先読みした世代は既に読み込み済みです");
           return;
         }
@@ -1826,9 +1841,12 @@ async function prefetchLatestRoundData(
 
         State.prefetchedForUpdateAt =
           lastUpdatedValue;
+        State.matchingNoticeForUpdateAt =
+          isMatchingResultDisplayed() ? lastUpdatedValue : "";
         State.pendingPrefetchForUpdateAt =
           "";
         updateReadyDataStatus();
+        setReloadUpdateAlert(false);
 
         const elapsed =
           Math.round(
@@ -1842,6 +1860,7 @@ async function prefetchLatestRoundData(
 
       } catch (e) {
 
+        setReloadUpdateAlert(true);
         logWarn(
           "先読み失敗:" +
           e.message
@@ -1873,12 +1892,23 @@ function applyReadyPrefetchedRoundData() {
   if (!Number.isFinite(generatedTime) || generatedTime !== readyTime ||
       generatedTime !== latestTime ||
       (Number.isFinite(loadedTime) && generatedTime <= loadedTime)) {
+    State.autoUpdateApplyFailed = true;
+    setReloadUpdateAlert(true);
+    logWarn("先読みデータの世代が一致しないため、予測への反映を見送ります");
     return false;
   }
 
-  applyRoundDataJson(json);
-  applyFilters();
-  buildSummary();
+  try {
+    applyRoundDataJson(json);
+    applyFilters();
+    buildSummary();
+  } catch (error) {
+    State.autoUpdateApplyFailed = true;
+    setReloadUpdateAlert(true);
+    throw error;
+  }
+  State.autoUpdateApplyFailed = false;
+  setReloadUpdateAlert(false);
   State.prefetchedRoundData = null;
   State.prefetchedForUpdateAt = "";
   State.pendingPrefetchForUpdateAt = "";
@@ -2087,6 +2117,9 @@ async function performLatestDataReload() {
       STATE.SUMMARY
     );
 
+    State.autoUpdateApplyFailed = false;
+    setReloadUpdateAlert(false);
+
     /* =====================================
      * 完了ログ
      * ===================================== */
@@ -2103,6 +2136,7 @@ async function performLatestDataReload() {
 
   } catch (e) {
 
+    setReloadUpdateAlert(true);
     if (latestObserved) {
       const observedTime = parseDateJST(latestObserved)?.getTime();
       const currentTime = parseDateJST(State.latestUpdateAt)?.getTime();
@@ -2214,23 +2248,24 @@ async function checkUpdate() {
     }
 
     if (!latest) {
+      setReloadUpdateAlert(true);
+      logWarn("latest_update.json に更新時刻が存在しません。更新状態を維持します");
       return;
     }
 
     const latestTime = parseDateJST(latest)?.getTime();
     if (!Number.isFinite(latestTime)) {
+      setReloadUpdateAlert(true);
       logWarn(`latest_update.json の更新時刻が不正です：${latest}。更新状態を維持します`);
       return;
     }
     const stateLatestTime = parseDateJST(State.latestUpdateAt)?.getTime();
     const loadedTime = parseDateJST(State.generatedAt)?.getTime();
     if (
-      Number.isFinite(latestTime) &&
-      (
-        (Number.isFinite(stateLatestTime) && latestTime < stateLatestTime) ||
-        (Number.isFinite(loadedTime) && latestTime < loadedTime)
-      )
+      (Number.isFinite(stateLatestTime) && latestTime < stateLatestTime) ||
+      (Number.isFinite(loadedTime) && latestTime < loadedTime)
     ) {
+      setReloadUpdateAlert(true);
       logWarn(
         `更新通知が旧世代です：通知=${latest} / ` +
         `確認済み=${State.latestUpdateAt} / 読込済み=${State.generatedAt}。更新状態を維持します`
@@ -2257,42 +2292,21 @@ async function checkUpdate() {
       State.pendingPrefetchForUpdateAt = "";
     }
 
-    if (changed) {
-      if (
-        State.prefetchedForUpdateAt !== latest
-      ) {
-        State.prefetchedRoundData = null;
-        State.prefetchedForUpdateAt = "";
-        updateReadyDataStatus();
-      }
+    if (changed && State.prefetchedForUpdateAt !== latest) {
+      State.prefetchedRoundData = null;
+      State.prefetchedForUpdateAt = "";
+      updateReadyDataStatus();
     }
     State.latestUpdateAt = latest;
 
-    /* =====================================
-     * 更新検知
-     * ===================================== */
-
     if (changed) {
-
-      const btn =
-        document.getElementById(
-          "reloadBtn"
-        );
-
-      if (btn) {
-
-        btn.classList.add(
-          "update-alert"
-        );
-
-        btn.style.cssText =
-          "background:#ff4081;color:#fff;font-weight:bold;";
-      }
-
-      logWarn(
+      log(
         "新しいデータが公開されています。更新時刻: " + latest
       );
-
+    }
+    const readyTime = parseDateJST(State.prefetchedRoundData?.generatedAt)?.getTime();
+    if (!integratedDataBehind || readyTime === latestTime) {
+      setReloadUpdateAlert(false);
     }
 
     if (
@@ -2309,6 +2323,7 @@ async function checkUpdate() {
 
   } catch (e) {
 
+    setReloadUpdateAlert(true);
     logError(
       "latest_update.json の取得に失敗：" +
       e.message

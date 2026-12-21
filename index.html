@@ -27,12 +27,6 @@ body {
     white-space: nowrap;
 }
 .record-link-status[hidden] { display: none; }
-.ready-data-status {
-    margin: 4px 0;
-    color: #075a41;
-    font-size: 0.85em;
-}
-.ready-data-status[hidden] { display: none; }
 body::before {
     content: "";
     position: fixed;
@@ -329,6 +323,40 @@ td.center { text-align:center; }
     width: 12px;
     height: 12px;
     margin: 0;
+    accent-color: #fff;
+}
+
+#matchingBtn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 48px;
+    padding: 3px 2px;
+    line-height: 18px;
+}
+
+.matching-update-status {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    line-height: 14px;
+    white-space: nowrap;
+}
+
+.matching-update-status[hidden] { display: none; }
+
+#matchingBtn:has(.matching-update-status:not([hidden])) {
+    font-size: clamp(8px, calc(3.2vw - 2.7px), 15px) !important;
+}
+
+.matching-new-icon {
+    padding: 1px 2px;
+    border-radius: 3px;
+    background: #fff;
+    color: #a50d40;
+    font-size: 0.75em;
+    line-height: 1;
 }
 
 @media (max-width: 350px) {
@@ -553,7 +581,7 @@ td.center { text-align:center; }
 
 <body>
 
-<h2>DAC Data Viewer <small>VAF</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
+<h2>DAC Data Viewer <small>VAG</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
 
 <div id="viewer-filter-panel">
 
@@ -637,10 +665,8 @@ td.center { text-align:center; }
     <button id="reloadBtn" class="btn-primary">🔄 RELOAD</button>
     <label class="auto-update-control" title="自動更新"><input id="autoUpdateCheckbox" type="checkbox" aria-label="自動更新" checked>AUTO</label>
   </div>
-  <button id="matchingBtn" class="btn-primary btn-matching">⚔️ MATCHING</button>
+  <button id="matchingBtn" class="btn-primary btn-matching"><span>⚔️ MATCHING</span><span id="matchingUpdateStatus" class="matching-update-status" role="status" aria-live="polite" hidden><span class="matching-new-icon" aria-hidden="true">NEW</span>更新</span></button>
 </div>
-
-<div id="readyDataStatus" class="ready-data-status" role="status" aria-live="polite" hidden></div>
 
 <div id="searchRow">
 
@@ -700,8 +726,8 @@ td.center { text-align:center; }
 <script src="0400_data.js?cb=23"></script>
 <script src="0500_matching.js?cb=44"></script>
 <script src="0600_ui.js?cb=52"></script>
-<script src="0700_app.js?cb=73"></script>
-<script src="0800_main.js?cb=38"></script>
+<script src="0700_app.js?cb=76"></script>
+<script src="0800_main.js?cb=39"></script>
 
 </body>
 </html>

@@ -599,11 +599,143 @@ test('Update detection retains loaded candidates, ranks and prediction links', a
   assert.equal(errors.length, 0);
 });
 
+test('Successful automatic prefetch stays unalerted and preserves the current prediction', async () => {
+  const { app, context } = createLoadedDataApp();
+  const classes = new Set();
+  const button = { classList: { add: name => classes.add(name), remove: name => classes.delete(name) } };
+  const status = { hidden: true, title: '' };
+  context.document.getElementById = id => id === 'reloadBtn' ? button : id === 'matchingUpdateStatus' ? status : null;
+  app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
+  const previousList = app.State.matchingList;
+  const previousCopyId = app.State.latestCandidateEventIdForCopy;
+  const previousGeneration = app.State.generatedAt;
+  app.State.latestUpdateAt = previousGeneration;
+  const generation = new Date().toISOString();
+  let finish;
+  context.latestUpdateRequest = async () => ({ lastUpdated: generation });
+  context.roundDataRequest = () => new Promise(resolve => { finish = resolve; });
+
+  await app.checkUpdate();
+  assert.equal(classes.has('update-alert'), false);
+  finish(emptyRankingData(generation));
+  await app.State.prefetchInFlight;
+  assert.equal(classes.has('update-alert'), false);
+  assert.equal(app.State.generatedAt, previousGeneration);
+  assert.equal(app.State.matchingList, previousList);
+  assert.equal(app.State.latestCandidateEventIdForCopy, previousCopyId);
+  assert.equal(status.hidden, false);
+  assert.match(status.title, /次の予測に反映/);
+
+  app.showMatchingCandidates({ mode: 'matching', push: false });
+  assert.equal(app.State.generatedAt, generation);
+  assert.equal(classes.has('update-alert'), false);
+});
+
+test('Matching notice only appears for updates fetched while matching results are displayed', async () => {
+  const { app, context } = createLoadedDataApp();
+  const status = { hidden: true, title: '' };
+  context.document.getElementById = id => id === 'matchingUpdateStatus' ? status : null;
+  app.setAutoUpdateEnabled(false);
+  let generation = new Date().toISOString();
+  context.latestUpdateRequest = async () => ({ lastUpdated: generation });
+  context.roundDataRequest = async () => emptyRankingData(generation);
+  app.State.latestUpdateAt = generation;
+  await app.prefetchLatestRoundData(generation);
+  assert.equal(status.hidden, true);
+
+  app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
+  assert.equal(status.hidden, true);
+  const list = app.State.matchingList;
+  const copyId = app.State.latestCandidateEventIdForCopy;
+  generation = new Date(Date.parse(generation) + 60000).toISOString();
+  app.State.latestUpdateAt = generation;
+  await app.prefetchLatestRoundData(generation);
+  assert.equal(status.hidden, false);
+  assert.match(status.title, /RELOADで反映/);
+  assert.equal(app.State.matchingList, list);
+  assert.equal(app.State.latestCandidateEventIdForCopy, copyId);
+
+  app.showSummaryUI(false);
+  assert.equal(status.hidden, true);
+  app.showMatchingCandidates({ mode: 'matching', push: false });
+  assert.equal(status.hidden, false);
+  app.showMatchingCandidates({ mode: 'preview', push: false });
+  assert.equal(status.hidden, true);
+  app.showMatchingCandidates({ mode: 'matching', push: false });
+  assert.equal(status.hidden, false);
+  app.syncMyRankSelection('R8');
+  assert.equal(status.hidden, true);
+});
+
+test('Failed prefetch alerts until a successful retry, even when AUTO is OFF', async () => {
+  const { app, context } = createLoadedDataApp();
+  const classes = new Set();
+  const button = { classList: { add: name => classes.add(name), remove: name => classes.delete(name) } };
+  const status = { hidden: true, title: '' };
+  context.document.getElementById = id => id === 'reloadBtn' ? button : id === 'matchingUpdateStatus' ? status : null;
+  app.setAutoUpdateEnabled(false);
+  app.State.latestUpdateAt = app.State.generatedAt;
+  const generation = new Date().toISOString();
+  context.latestUpdateRequest = async () => ({ lastUpdated: generation });
+  context.roundDataRequest = async () => { throw new Error('offline'); };
+
+  await app.checkUpdate();
+  await app.State.prefetchInFlight;
+  assert.equal(classes.has('update-alert'), true);
+
+  context.roundDataRequest = async () => emptyRankingData(generation);
+  await app.checkUpdate();
+  await app.State.prefetchInFlight;
+  assert.equal(classes.has('update-alert'), false);
+  assert.equal(status.hidden, true);
+  assert.notEqual(app.State.generatedAt, generation);
+});
+
+test('Update notification errors alert and a successful current-generation check clears it', async () => {
+  const { app, context } = createLoadedDataApp();
+  const classes = new Set();
+  const button = { classList: { add: name => classes.add(name), remove: name => classes.delete(name) } };
+  context.document.getElementById = id => id === 'reloadBtn' ? button : null;
+  app.State.latestUpdateAt = app.State.generatedAt;
+  context.latestUpdateRequest = async () => { throw new Error('offline'); };
+  await app.checkUpdate();
+  assert.equal(classes.has('update-alert'), true);
+
+  context.latestUpdateRequest = async () => ({ lastUpdated: app.State.generatedAt });
+  await app.checkUpdate();
+  assert.equal(classes.has('update-alert'), false);
+});
+
+test('Failed automatic application remains alerted until a successful Reload', async () => {
+  const { app, context } = createLoadedDataApp();
+  const classes = new Set();
+  const button = {
+    disabled: false,
+    classList: { add: name => classes.add(name), remove: name => classes.delete(name) }
+  };
+  context.document.getElementById = id => id === 'reloadBtn' ? button : null;
+  const generation = new Date().toISOString();
+  app.State.latestUpdateAt = generation;
+  context.latestUpdateRequest = async () => ({ lastUpdated: generation });
+  context.roundDataRequest = async () => emptyRankingData(generation);
+  await app.prefetchLatestRoundData(generation);
+  const querySelectorAll = context.document.querySelectorAll;
+  context.document.querySelectorAll = () => { throw new Error('filter failed'); };
+  assert.throws(() => app.showMatchingCandidates({ mode: 'matching', push: false }), /filter failed/);
+  assert.equal(classes.has('update-alert'), true);
+
+  context.document.querySelectorAll = querySelectorAll;
+  await app.checkUpdate();
+  assert.equal(classes.has('update-alert'), true);
+  assert.equal(await app.reloadLatestDataPreferPrefetch(), true);
+  assert.equal(classes.has('update-alert'), false);
+});
+
 test('Verified prefetch preserves matching and copy until the next matching request', async () => {
   const { app, context, messages, clipboard, records } = createLoadedDataApp();
   const { State } = app;
-  const status = { hidden: true, textContent: '' };
-  context.document.getElementById = id => id === 'readyDataStatus' ? status : null;
+  const status = { hidden: true, title: '' };
+  context.document.getElementById = id => id === 'matchingUpdateStatus' ? status : null;
   app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
   const previous = {
     all: State.all, filtered: State.filtered, generatedAt: State.generatedAt,
@@ -629,7 +761,7 @@ test('Verified prefetch preserves matching and copy until the next matching requ
   assert.equal(afterOptions.purpose, 'prefetch-after');
   assert.equal(afterOptions.fresh, true);
   assert.equal(status.hidden, false);
-  assert.match(status.textContent, /新データ取得済み/);
+  assert.match(status.title, /新データ取得済み/);
   assert(messages.some(({ message }) => message.includes('先読み成功:15件')));
   const selected = State.matchingList[0];
   app.copyToClipboard(selected.name, selected.name, selected.shopname);
@@ -680,8 +812,8 @@ test('MONITOR applies verified prefetch at its next refresh without copying or s
 test('Auto-update OFF keeps prefetch ready through matching and MONITOR until enabled again', async () => {
   const { app, context } = createLoadedDataApp();
   const { State } = app;
-  const status = { hidden: true, textContent: '' };
-  context.document.getElementById = id => id === 'readyDataStatus' ? status : null;
+  const status = { hidden: true, title: '' };
+  context.document.getElementById = id => id === 'matchingUpdateStatus' ? status : null;
   let timer;
   context.setTimeout = callback => { timer = callback; return 1; };
   context.clearTimeout = () => {};
@@ -700,8 +832,9 @@ test('Auto-update OFF keeps prefetch ready through matching and MONITOR until en
   await State.prefetchInFlight;
   assert.equal(bodyCalls, 1);
   assert.equal(State.prefetchedForUpdateAt, generation);
-  assert.match(status.textContent, /RELOADで反映/);
+  assert.equal(status.hidden, true);
   app.showMatchingCandidates({ mode: 'matching', push: false });
+  assert.equal(status.hidden, true);
   assert.equal(State.all, original);
   assert.equal(State.generatedAt, previousGeneration);
   app.showMatchingCandidates({ mode: 'preview', push: false });
@@ -710,7 +843,7 @@ test('Auto-update OFF keeps prefetch ready through matching and MONITOR until en
   assert.equal(State.generatedAt, previousGeneration);
   assert.equal(State.prefetchedRoundData, next);
   app.setAutoUpdateEnabled(true);
-  assert.match(status.textContent, /次の予測に反映/);
+  assert.equal(status.hidden, true);
   assert.equal(State.all, original);
   timer();
   assert.equal(State.generatedAt, generation);
@@ -792,8 +925,9 @@ test('A newer observation during the fresh notification prevents an outdated pre
 
 test('Failed Reload discards ready data older than the latest observed notification', async () => {
   const { app, context } = createLoadedDataApp();
-  const status = { hidden: true, textContent: '' };
-  context.document.getElementById = id => id === 'readyDataStatus' ? status : null;
+  const status = { hidden: true, title: '' };
+  context.document.getElementById = id => id === 'matchingUpdateStatus' ? status : null;
+  app.showMatchingCandidates({ mode: 'matching', push: false });
   const generation = new Date().toISOString();
   const newer = new Date(Date.parse(generation) + 60000).toISOString();
   app.State.latestUpdateAt = generation;
@@ -812,8 +946,9 @@ test('Failed Reload discards ready data older than the latest observed notificat
 test('Newer watcher notification clears the ready status until its own prefetch completes', async () => {
   const { app, context } = createLoadedDataApp();
   const { State } = app;
-  const status = { hidden: true, textContent: '' };
-  context.document.getElementById = id => id === 'readyDataStatus' ? status : null;
+  const status = { hidden: true, title: '' };
+  context.document.getElementById = id => id === 'matchingUpdateStatus' ? status : null;
+  app.showMatchingCandidates({ mode: 'matching', push: false });
   const generation = new Date().toISOString();
   const newer = new Date(Date.parse(generation) + 60000).toISOString();
   State.latestUpdateAt = generation;
@@ -1161,7 +1296,7 @@ test('Failed pending prefetch releases Reload for a sequential retry, restoring 
   const { app, context, warnings, errors } = createLoadedDataApp();
   const { State } = app;
   const data = State.all;
-  const button = { disabled: false };
+  const button = { disabled: false, classList: { add() {}, remove() {} } };
   context.document.getElementById = id => id === 'reloadBtn' ? button : null;
   const generation = new Date().toISOString();
   let fail;

@@ -304,9 +304,6 @@ async function bootstrap() {
       matchingBtn &&
       searchInput
     ) {
-      matchingBtn.textContent =
-        "⚔️ MATCHING";
-
       const matchingOffsetSelect =
         document.createElement(
           "select"
