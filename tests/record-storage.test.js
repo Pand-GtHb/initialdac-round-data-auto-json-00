@@ -31,6 +31,7 @@ function setup() {
               return request;
             },
             put(value, key) { changes.set(key, value); },
+            delete(key) { changes.delete(key); },
             clear() { changes.clear(); }
           };
         },
@@ -49,6 +50,23 @@ test("details are saved separately without rewriting the main revision", async (
   assert.equal(rows.get("main").revision, 3);
   await assert.rejects(api.writeDetails(db, { affiliation: false }, 2), /別タブ/);
   assert.equal(rows.get("details").affiliation, true);
+});
+
+test("backgrounds are separate from backup state, individually replaceable and revision guarded", async () => {
+  const { api, db, rows } = setup();
+  const entry = { name: "entry.png", blob: "image bytes" };
+  await api.writeBackground(db, "entry", entry, 3);
+  await api.writeBackground(db, "viewer", { name: "viewer.png" }, 3);
+  assert.equal((await api.readBackground(db, "entry")).name, "entry.png");
+  assert.deepEqual(rows.get("main"), { revision: 3 });
+  await assert.rejects(api.writeBackground(db, "entry", null, 2), /別タブ/);
+  assert.equal((await api.readBackground(db, "entry")).name, "entry.png");
+  await api.writeBackground(db, "viewer", null, 3);
+  assert.equal(await api.readBackground(db, "viewer"), undefined);
+  assert.equal((await api.readBackground(db, "entry")).name, "entry.png");
+  const revision = await api.clear(db, 3);
+  assert.equal(await api.readBackground(db, "entry"), undefined);
+  await assert.rejects(api.writeBackground(db, "entry", entry, revision), /別タブ/);
 });
 
 test("reset removes details and rejects writes from older and reset revisions", async () => {

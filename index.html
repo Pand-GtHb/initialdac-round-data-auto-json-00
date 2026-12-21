@@ -32,7 +32,7 @@ body::before {
     position: fixed;
     inset: 0;
 
-    background-image: url("./images/bg_sp.jpg.webp");
+    background-image: var(--custom-background, url("./images/bg_sp.jpg.webp"));
     background-size: cover;
     background-position: center top;
     background-repeat: no-repeat;
@@ -581,7 +581,8 @@ td.center { text-align:center; }
 
 <body>
 
-<h2>DAC Data Viewer <small>VAG</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
+<h2>DAC Data Viewer <small>VAH</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
+<p id="backgroundError" role="alert" hidden></p>
 
 <div id="viewer-filter-panel">
 
@@ -728,6 +729,27 @@ td.center { text-align:center; }
 <script src="0600_ui.js?cb=52"></script>
 <script src="0700_app.js?cb=76"></script>
 <script src="0800_main.js?cb=39"></script>
+<script src="record-poc/storage.js?v=118"></script>
+<script src="record-poc/backgrounds.js?v=3"></script>
+<script>
+  (async () => {
+    const reportBackgroundError = error => {
+      console.error(error);
+      const message = document.getElementById("backgroundError");
+      message.textContent = `背景画像を読み込めません：${error.message || String(error)}`;
+      message.hidden = false;
+    };
+    try {
+      const db = await RecordStorage.open();
+      const backgrounds = RecordBackgrounds.create(db, { viewer: document.body }, () => {
+        document.getElementById("backgroundError").hidden = true;
+      }, reportBackgroundError, ["viewer"]);
+      await backgrounds.refresh();
+    } catch (error) {
+      reportBackgroundError(error);
+    }
+  })();
+</script>
 
 </body>
 </html>

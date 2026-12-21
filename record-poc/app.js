@@ -1,4 +1,4 @@
-/* global RecordModel, RecordStorage, RecordCatalog, RecordMaintenance */
+/* global RecordModel, RecordStorage, RecordCatalog, RecordMaintenance, RecordBackgrounds */
 (async function () {
   "use strict";
   const M = RecordModel;
@@ -7,7 +7,8 @@
   const maintenance = RecordMaintenance;
   const $ = id => document.getElementById(id);
   $("appVersion").textContent = `V${maintenance.version}`;
-  let state, db, revision = 0, pending = 0, failure = null, busy = false, opponentEdited = false;
+  let state, db, backgrounds, revision = 0, pending = 0, failure = null, busy = false, opponentEdited = false;
+  let backgroundSaving = false;
   let draftUndo = null;
   let resetComplete = false;
   let historyPage = 0;
@@ -22,7 +23,7 @@
   const sectionTabs = {
     entry: [["round", "１．ラウンド情報"], ["card", "２．カード情報"], ["battle", "３．対戦情報"]],
     summary: [["cards", "１．カード別"], ["days", "２．日別"], ["courses", "３．コース別"], ["history", "４．対戦相手"], ["teams", "５．対戦チーム"]],
-    settings: [["master", "１．マスター登録"], ["backup", "２．バックアップ"], ["maintenance", "３．保守・データ管理"]]
+    settings: [["master", "１．マスター登録"], ["display", "２．画面設定"], ["backup", "３．バックアップ"], ["maintenance", "４．保守・データ管理"]]
   };
   const viewerUrl = "https://pand-gthb.github.io/initialdac-round-data-auto-json-00/";
   const viewerOrigin = new URL(viewerUrl).origin;
@@ -1855,6 +1856,7 @@
     $("headerCard").disabled = true;
     $("entryFields").disabled = true;
     $("masterFields").disabled = true;
+    $("backgroundFields").disabled = true;
     $("excelExportFields").disabled = true;
     $("maintenanceFields").disabled = true;
     try {
@@ -1875,6 +1877,7 @@
         $("headerCard").disabled = false;
         $("entryFields").disabled = false;
         $("masterFields").disabled = false;
+        if (backgrounds) $("backgroundFields").disabled = false;
         $("excelExportFields").disabled = false;
         $("maintenanceFields").disabled = false;
       }
@@ -1943,6 +1946,10 @@
     document.querySelector("header").dataset.cardColor = "green";
     document.querySelector(".top-navigation").dataset.cardColor = "green";
     $("themeToggle").disabled = true;
+    if (backgrounds) {
+      backgrounds.notify();
+      backgrounds.dispose();
+    }
     db.close();
     resultObservers.forEach(observer => observer.disconnect());
     state = null;
@@ -2040,6 +2047,35 @@
     resultObservers.push(observer);
   }
   for (const button of document.querySelectorAll("[data-tab]")) button.onclick = () => showTab(button.dataset.tab);
+  async function updateBackground(row, file) {
+    const status = row.querySelector("[role=status]");
+    const previous = status.textContent;
+    let saved = false;
+    backgroundSaving = true;
+    status.textContent = "保存中…";
+    try {
+      if (file) await RecordBackgrounds.validate(file);
+      await S.writeBackground(db, row.dataset.background, file ? { name: file.name, blob: file } : null, revision);
+      saved = true;
+      backgrounds.notify(row.dataset.background);
+      await backgrounds.refresh(row.dataset.background);
+    } catch (error) {
+      status.textContent = saved ? "保存しましたが表示を更新できません。再読み込みしてください。" : previous;
+      throw error;
+    } finally {
+      backgroundSaving = false;
+    }
+  }
+  for (const row of document.querySelectorAll("[data-background]")) {
+    const input = row.querySelector("input");
+    input.addEventListener("change", () => {
+      const file = input.files[0];
+      input.value = "";
+      if (!file) return;
+      void run(() => updateBackground(row, file));
+    });
+    row.querySelector("button").onclick = () => run(() => updateBackground(row, null));
+  }
   $("reloadViewer").onclick = loadViewer;
   window.addEventListener("message", event => {
     if (event.origin !== viewerOrigin || event.source !== $("viewerFrame").contentWindow ||
@@ -2111,7 +2147,7 @@
     }
   }, true);
   window.addEventListener("beforeunload", event => {
-    if (pending || failure) { event.preventDefault(); event.returnValue = ""; }
+    if (pending || failure || backgroundSaving) { event.preventDefault(); event.returnValue = ""; }
   });
   try {
     db = await S.open();
@@ -2135,6 +2171,18 @@
       throw new Error("表示状態のデータが不正です。");
     }
     for (const [key, value] of Object.entries(savedDetails || {})) detailsOpen.set(key, value);
+    backgrounds = RecordBackgrounds.create(db, {
+      entry: $("entry"), summary: $("summary"), settings: $("settings"), header: document.querySelector("header")
+    }, (key, value, url) => {
+      const row = document.querySelector(`[data-background="${key}"]`);
+      row.querySelector("[role=status]").textContent = value ? `設定済み：${value.name}` : "未設定";
+      row.querySelector("button").disabled = !value;
+      const thumbnail = row.querySelector("img");
+      if (url) thumbnail.src = url;
+      else thumbnail.removeAttribute("src");
+      thumbnail.hidden = !url;
+    }, report);
+    await backgrounds.refresh().catch(report);
     for (const details of document.querySelectorAll("[data-details-key]")) {
       rememberDetails(details, details.dataset.detailsKey);
     }
@@ -2160,6 +2208,7 @@
     $("headerCard").disabled = false;
     $("entryFields").disabled = false;
     $("masterFields").disabled = false;
+    $("backgroundFields").disabled = false;
     $("excelExportFields").disabled = false;
     $("maintenanceFields").disabled = false;
     for (const id of ["checkUsage", "showDiagnostics"]) $(id).disabled = false;
@@ -2910,7 +2959,7 @@
       throw new Error("JSONバックアップの保管と、ほかのアプリ用タブを閉じたことを確認し、両方にチェックしてください。");
     }
     const counts = maintenanceCounts();
-    if (!confirm(`【取り消せません】\n正式記録${counts.official}件・アプリ入力記録${counts.app}件・下書き・全設定・採番履歴を消去します。\nこのアプリ用キャッシュとオフライン登録も消去します。\n最新JSONバックアップを保管済みで、このアプリを完全初期化してよいですか？`)) return;
+    if (!confirm(`【取り消せません】\n正式記録${counts.official}件・アプリ入力記録${counts.app}件・下書き・全設定・背景画像・採番履歴を消去します。背景画像はJSONバックアップには含まれません。\nこのアプリ用キャッシュとオフライン登録も消去します。\n最新JSONバックアップを保管済みで、このアプリを完全初期化してよいですか？`)) return;
     $("resetBackupConfirmed").checked = false;
     $("resetTabsConfirmed").checked = false;
     $("maintenanceInfo").textContent = "初期化中です。完了するまで操作せずお待ちください。";

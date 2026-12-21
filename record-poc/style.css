@@ -2,6 +2,7 @@
 * { box-sizing: border-box; }
 body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
 header { background: var(--card-color, #14634c); color: var(--card-ink, white); padding: 8px max(12px, calc((100% - 900px) / 2)); }
+header[data-custom-background] { background-image: linear-gradient(color-mix(in srgb, var(--card-color, #14634c) 80%, transparent), color-mix(in srgb, var(--card-color, #14634c) 80%, transparent)), var(--custom-background); background-size: cover; background-position: center; }
 [data-card-color="green"] { --card-color: #14634c; }
 [data-card-color="cyan"] { --card-color: #bdefff; --card-ink: #102e37; --card-tint: #27a6ce; }
 [data-card-color="red"] { --card-color: #ad2635; }
@@ -65,6 +66,11 @@ main { flex: 1; display: flex; flex-direction: column; width: 100%; max-width: 9
 .subtabs button[aria-pressed="true"] { position: relative; z-index: 1; background: var(--sheet-background); color: #174e3d;
   border-bottom-color: var(--sheet-background); font-weight: 700; }
 main > section { flex: 1; border: 2px solid #6b8d7e; border-radius: 0 0 8px 8px; background: var(--sheet-background); padding: 0 6px 6px; }
+main > section[data-custom-background] { background-image: linear-gradient(color-mix(in srgb, var(--sheet-background) 72%, transparent), color-mix(in srgb, var(--sheet-background) 72%, transparent)), var(--custom-background); background-size: cover; background-position: center top; background-attachment: fixed; }
+.background-choices > div { display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, 2fr) auto; align-items: center; gap: 4px; padding: 6px 0; border-bottom: 1px solid #879d94; }
+.background-choices span { grid-column: 2 / -1; overflow-wrap: anywhere; font-size: .85rem; }
+.background-choices img { grid-column: 2 / -1; max-width: 100%; width: 120px; height: 80px; object-fit: contain; object-position: left center; }
+.background-choices img[hidden] { display: none; }
 #viewer { display: flex; flex-direction: column; padding-bottom: 0; }
 .viewer-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-bottom: 4px; }
 #viewerFrame { display: block; flex: 1; width: 100%; min-height: 0; height: 0; border: 1px solid #879d94; }

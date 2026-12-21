@@ -28,6 +28,35 @@
       tx.onabort = () => reject(tx.error || new Error("表示状態の読み込みが中断されました。"));
     });
   }
+  function readBackground(db, key) {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("state", "readonly");
+      const request = tx.objectStore("state").get(`background:${key}`);
+      tx.oncomplete = () => resolve(request.result);
+      tx.onabort = () => reject(tx.error || new Error("背景画像の読み込みが中断されました。"));
+    });
+  }
+  function writeBackground(db, key, value, expectedRevision) {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction("state", "readwrite");
+      const store = tx.objectStore("state");
+      let conflict = false;
+      const request = store.get("main");
+      request.onsuccess = () => {
+        if (request.result?.reset || (request.result?.revision ?? 0) !== expectedRevision) {
+          conflict = true;
+          tx.abort();
+          return;
+        }
+        if (value) store.put(value, `background:${key}`);
+        else store.delete(`background:${key}`);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(conflict
+        ? new Error("別タブでデータが更新されました。再読み込みしてください。")
+        : tx.error || new Error("背景画像の保存が中断されました。"));
+    });
+  }
   function writeDetails(db, value, expectedRevision) {
     return new Promise((resolve, reject) => {
       const tx = db.transaction("state", "readwrite");
@@ -76,5 +105,5 @@
     // Keep only the revision marker so stale tabs cannot restore erased data.
     return commit(db, { reset: true }, expectedRevision, true);
   }
-  root.RecordStorage = { open, read, write, clear, readDetails, writeDetails };
+  root.RecordStorage = { open, read, write, clear, readDetails, writeDetails, readBackground, writeBackground };
 })(globalThis);

@@ -7,12 +7,13 @@
   <title>DAC Data Recorder</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=185">
+  <link rel="stylesheet" href="./style.css?v=189">
   <script defer src="./catalog.js?v=186"></script>
   <script defer src="./model.js?v=173"></script>
-  <script defer src="./storage.js?v=117"></script>
-  <script defer src="./maintenance.js?v=187"></script>
-  <script defer src="./app.js?v=185"></script>
+  <script defer src="./storage.js?v=118"></script>
+  <script defer src="./backgrounds.js?v=3"></script>
+  <script defer src="./maintenance.js?v=190"></script>
+  <script defer src="./app.js?v=190"></script>
 </head>
 <body>
 <header><div class="header-row"><h1>DAC Data Recorder <small><span id="appVersion"></span></small></h1>
@@ -189,8 +190,24 @@
     <p id="catalogInfo" role="status"></p>
     </div>
     </section>
+    <section data-subpanel="display" hidden>
+    <h2>２．画面設定</h2>
+    <div class="settings-section">
+      <p class="hint">各画面と共通ヘッダーに端末内の画像を設定できます。画像はJSONバックアップには含まれません。</p>
+      <fieldset id="backgroundFields" disabled>
+        <div class="background-choices">
+          <div data-background="header"><strong>共通ヘッダー</strong><input type="file" accept="image/*" aria-label="共通ヘッダーの背景画像"><button type="button" aria-label="共通ヘッダーの背景を元に戻す">元に戻す</button><span role="status">未設定</span><img alt="共通ヘッダーの背景サムネイル" hidden></div>
+          <div data-background="viewer"><strong>Viewer</strong><input type="file" accept="image/*" aria-label="Viewerの背景画像"><button type="button" aria-label="Viewerの背景を元に戻す">元に戻す</button><span role="status">未設定</span><img alt="Viewerの背景サムネイル" hidden></div>
+          <div data-background="entry"><strong>入力</strong><input type="file" accept="image/*" aria-label="入力の背景画像"><button type="button" aria-label="入力の背景を元に戻す">元に戻す</button><span role="status">未設定</span><img alt="入力の背景サムネイル" hidden></div>
+          <div data-background="summary"><strong>実績</strong><input type="file" accept="image/*" aria-label="実績の背景画像"><button type="button" aria-label="実績の背景を元に戻す">元に戻す</button><span role="status">未設定</span><img alt="実績の背景サムネイル" hidden></div>
+          <div data-background="settings"><strong>設定・バックアップ</strong><input type="file" accept="image/*" aria-label="設定・バックアップの背景画像"><button type="button" aria-label="設定・バックアップの背景を元に戻す">元に戻す</button><span role="status">未設定</span><img alt="設定・バックアップの背景サムネイル" hidden></div>
+        </div>
+      </fieldset>
+      <p class="hint">画像を選ぶとすぐに保存・反映します。ブラウザのサイトデータ消去、完全初期化、機種変更時は再選択してください。</p>
+    </div>
+    </section>
     <section data-subpanel="backup" hidden>
-    <h2>２．バックアップ</h2>
+    <h2>３．バックアップ</h2>
     <aside class="notice">この端末のブラウザに保存します。サイトデータの削除や端末故障に備えてバックアップしてください。CSVはダウンロード出力です。</aside>
     <div class="settings-section">
     <details data-details-key="excel-export">
@@ -217,7 +234,7 @@
     </div>
     </section>
     <section data-subpanel="maintenance" hidden>
-    <h2>３．保守・データ管理</h2>
+    <h2>４．保守・データ管理</h2>
     <div class="settings-section">
       <section class="master-step">
         <h3>（１）使用状況 <button type="button" class="help-button" data-help="usageHelp" aria-label="使用状況のヘルプ">？</button></h3>
@@ -240,8 +257,8 @@
           <h3>（４）完全初期化【取り消せません】</h3>
           <details data-details-key="reset">
             <summary>このアプリの端末内データをすべて消去する</summary>
-            <p>保存済み記録・下書き・設定・採番履歴と、このアプリ用キャッシュ・オフライン登録を消去します。Excelやダウンロード済みファイル、ほかのアプリのデータは消しません。</p>
-            <p class="hint">最初に「２．バックアップ」でJSONバックアップを出力し、ファイルが保管できていることを確認してください。ダウンロード開始だけでは保管完了を確認できません。</p>
+            <p>保存済み記録・下書き・設定・背景画像・採番履歴と、このアプリ用キャッシュ・オフライン登録を消去します。Excelやダウンロード済みファイル、ほかのアプリのデータは消しません。</p>
+            <p class="hint">最初に「３．バックアップ」でJSONバックアップを出力し、ファイルが保管できていることを確認してください。ダウンロード開始だけでは保管完了を確認できません。背景画像は含まれません。</p>
             <label class="plain-label checkbox-field"><input id="resetBackupConfirmed" type="checkbox">最新のJSONバックアップを保管したことを確認しました</label>
             <label class="plain-label checkbox-field"><input id="resetTabsConfirmed" type="checkbox">このアプリのほかのタブ・ウィンドウをすべて閉じました</label>
             <button type="button" id="resetApp" class="danger">消去内容を確認して完全初期化</button>
@@ -291,7 +308,7 @@
 <template id="backupHelp"><p>CSVは保存済み対戦のみ。JSONには下書き・設定も含み、復元に使えます。出力したファイルの保管先を確認してください。</p><p>対戦記録CSV v1はUTF-8・全27項目の専用形式です。Excel集計後CSVは付属の変換ツールで変換できます。サーバー同期・自動CSV追記は未実装です。</p></template>
 <template id="usageHelp"><p>使用状況の更新で件数・保存容量の目安・キャッシュ状況を確認できます。保存容量は動作中のメモリ使用量ではなく、同じ接続先のほかのアプリの分を含む場合があります。</p></template>
 <template id="refreshHelp"><p>再読み込みは保存完了後に実行し、保存失敗時は中止します。キャッシュ整理では現在版・動作中・更新待ちの版を残し、記録・下書き・設定は消しません。</p></template>
-<template id="troubleshootingHelp"><p>動作を止めたい場合は、画面末尾が「端末内保存済み」になったことを確認し、このアプリのタブ・ウィンドウをすべて閉じてください。保存エラー時は先に「画面内データの救出用JSON」を保管してください。メモリの回収時期はブラウザ・OSが管理します。</p><p>復元は「２．バックアップ」→「JSONバックアップを復元」から行います。現在の内容を置き換えるため、復元前のバックアップも保管してください。</p></template>
+<template id="troubleshootingHelp"><p>動作を止めたい場合は、画面末尾が「端末内保存済み」になったことを確認し、このアプリのタブ・ウィンドウをすべて閉じてください。保存エラー時は先に「画面内データの救出用JSON」を保管してください。メモリの回収時期はブラウザ・OSが管理します。</p><p>復元は「３．バックアップ」→「JSONバックアップを復元」から行います。現在の内容を置き換えるため、復元前のバックアップも保管してください。</p></template>
 <template id="clearOfficialHelp"><p>正式なData_No.付きの記録だけを消去します。Excel未反映のアプリ入力記録・下書き・設定・仮No.の採番履歴は保持します。履歴検索の再利用には04マスターを読み込み直してください。</p></template>
 </body>
 </html>
