@@ -72,7 +72,6 @@ main > section[data-custom-background] { background-image: linear-gradient(color
 .background-choices img { grid-column: 2 / -1; max-width: 100%; width: 120px; height: 80px; object-fit: contain; object-position: left center; }
 .background-choices img[hidden] { display: none; }
 #viewer { display: flex; flex-direction: column; padding-bottom: 0; }
-.viewer-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-bottom: 4px; }
 #viewerFrame { display: block; flex: 1; width: 100%; min-height: 0; height: 0; border: 1px solid #879d94; }
 button, input, select, textarea { font: inherit; border: 1px solid #879d94; border-radius: 8px; padding: 5px 8px; }
 input, select, textarea { width: 100%; background: white; color: #172f29; min-height: 36px; }

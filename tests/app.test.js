@@ -1120,6 +1120,13 @@ test('record send logs one correlated result and ignores untrusted or duplicate 
     myRankKey: 'R6', matches: [] };
   const receive = (data, origin = 'https://pand-gthb.github.io', source = parent) =>
     listeners.message({ origin, source, data: { channel: 'dac-record-viewer-v1', ...data } });
+  const themes = [];
+  context.window.setMatchingWaveTheme = theme => themes.push(theme);
+  receive({ type: 'theme', theme: 'dark' }, 'https://example.invalid');
+  receive({ type: 'theme', theme: 'invalid' });
+  receive({ type: 'theme', theme: 'dark' });
+  receive({ type: 'theme', theme: 'light' });
+  assert.deepEqual(themes, ['dark', 'light']);
   receive({ type: 'snapshot', id: 'snapshot', payload });
   app.copyToClipboard('R6\t名前\tエリア\t店', '名前', '店', 'four');
   const request = sent.find(item => item.message.type === 'apply').message;
@@ -1148,7 +1155,19 @@ test('record send logs one correlated result and ignores untrusted or duplicate 
   assert.notEqual(sends[0].requestId, sends[2].requestId);
   assert.equal(sends[0].name, '名前');
   assert.equal(sends[0].shop, '店');
+  assert.equal(sends[0].source, 'viewer');
+  assert.equal(sends[1].source, 'viewer');
   assert.equal(sends[0].text, undefined);
+  app.sendWaveCandidate(app.State.all[0]);
+  const waveRequest = sent.filter(item => item.message.type === 'apply').at(-1).message;
+  receive({ type: 'result', id: waveRequest.id, ok: true });
+  app.sendWaveCandidate(app.State.all[1]);
+  const failedRequest = sent.filter(item => item.message.type === 'apply').at(-1).message;
+  receive({ type: 'result', id: failedRequest.id, ok: false });
+  const waveSends = records.filter(record => record.e === 'record-send' && record.source === 'mw');
+  assert.deepEqual(waveSends.map(record => record.outcome), ['pending', 'success', 'pending', 'error']);
+  assert.equal(waveSends[0].requestId, waveSends[1].requestId);
+  assert.equal(waveSends[2].requestId, waveSends[3].requestId);
 });
 
 test('card changes return the embedded Viewer to rank without generating candidates', () => {

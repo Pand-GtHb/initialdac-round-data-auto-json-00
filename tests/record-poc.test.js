@@ -183,6 +183,42 @@ test("Viewer replacement prompt follows navigation to the battle entry section",
   ]);
 });
 
+test("Viewer and MW subtabs share the Viewer frame and restore the selected mode", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf("  function showTab(id) {");
+  const end = source.indexOf("  function displayStars(", start);
+  const messages = [];
+  const navigation = { dataset: {}, children: [], replaceChildren(...buttons) { this.children = buttons; } };
+  const elements = {
+    viewer: { hidden: true },
+    entry: { hidden: false, querySelectorAll: () => [] },
+    subtabs: navigation,
+    viewerFrame: { hasAttribute: () => true }
+  };
+  const context = vm.createContext({
+    sectionTabs: { viewer: [["viewer", "１．Viewer"], ["wave", "２．MATCHING WAVE"]],
+      entry: [["round", "１．ラウンド情報"]] },
+    selectedSections: { viewer: "viewer", entry: "round" },
+    activeTab: "entry", viewerReady: true, state: null,
+    $: id => elements[id],
+    postViewer: message => messages.push(message.mode),
+    document: {
+      querySelectorAll: () => [],
+      createElement: () => ({ dataset: {}, setAttribute(key, value) { this[key] = value; } })
+    }
+  });
+  vm.runInContext(source.slice(start, end), context);
+  context.showTab("viewer");
+  assert.equal(navigation.children[0]["aria-pressed"], "true");
+  navigation.children[1].onclick();
+  assert.equal(navigation.children[1]["aria-pressed"], "true");
+  context.showTab("entry");
+  context.showTab("viewer");
+  assert.equal(navigation.children[1]["aria-pressed"], "true");
+  assert.equal(elements.viewer.hidden, false);
+  assert.deepEqual(messages, ["viewer", "wave", "wave"]);
+});
+
 test("Viewer replacement applies only after confirmation and skips confirmation for an empty draft", async () => {
   const text = "★★★★\t新しい相手\t東京都\t新しい店";
   const active = viewerPasteFixture({ opponent: "前の相手", note: "未保存のメモ" }, true);

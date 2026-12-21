@@ -1,0 +1,689 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MATCHING WAVE</title>
+<style>
+  :root { color-scheme: light; font-family: "Yu Gothic", Meiryo, sans-serif; background: #f2f7fa; color: #173044; }
+  :root[data-theme="dark"] { color-scheme: dark; background: #0a1322; color: #e7f2ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { max-width: 1500px; margin: auto; padding: 22px; }
+  h1 { font-size: clamp(22px,3vw,32px); margin: 0 0 8px; }
+  h2 { font-size: 17px; margin: 18px 0 10px; }
+  p { line-height: 1.6; margin: 6px 0; }
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 14px 0; }
+  .toolbar > button, .toolbar > span { flex-shrink: 0; white-space: nowrap; }
+  button { border: 1px solid #6aa9be; border-radius: 7px; background: #18536b; color: white; font: inherit; padding: 8px 13px; cursor: pointer; }
+  button:hover { background: #266d85; }
+  button:focus-visible { outline: 3px solid #fbe495; }
+  button:disabled { opacity: .6; cursor: wait; }
+  .help-button { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; width: 30px; height: 30px; padding: 0; border-radius: 50%; font-size: .85rem; }
+  #help-dialog { position: fixed; inset: 8px 0 auto; margin: 0 auto; width: min(36rem,calc(100% - 24px)); max-height: 85vh; overflow-y: auto; border: 1px solid #96b1c0; border-radius: 8px; background: #fff; color: #173044; }
+  #help-dialog::backdrop { background: #0008; }
+  :root[data-theme="dark"] #help-dialog { background: #101f30; color: #e7f2ff; }
+  .selection-mode { display: flex; flex-shrink: 0; align-items: center; gap: 9px; }
+  .selection-mode button { white-space: nowrap; opacity: .7; }
+  .selection-mode button[aria-pressed="true"] { opacity: 1; outline: 2px solid currentColor; outline-offset: -3px; }
+  #mode-by-score { background: #fff1bc; color: #332300; border-color: #b46b00; }
+  #mode-predicted { background: #d3ecff; color: #123457; border-color: #1663b6; }
+  .selection-mode[hidden] { display: none; }
+  .panel { min-width: 0; border: 1px solid #96b1c0; background: #fff; border-radius: 10px; padding: 14px; }
+  :root[data-theme="dark"] .panel { border-color: #29455c; background: #101f30; }
+  .score-chart { position: relative; }
+  .scoreboard { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: repeat(5,minmax(46px,auto)); gap: 6px 12px; margin-bottom: 12px; }
+  .scoreboard[hidden] { display: none; }
+  .score-card { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; border: 3px solid #b46b00; border-radius: 8px; background: #fff1bc; color: #332300; font-size: 18px; font-weight: bold; overflow-wrap: anywhere; }
+  button.score-card { width: 100%; text-align: left; font-family: inherit; cursor: pointer; }
+  .score-card.predicted { background: #d3ecff; border-color: #1663b6; color: #123457; }
+  .score-card-info { display: grid; grid-template-columns: max-content minmax(4.5em,max-content) minmax(0,1fr); min-width: 0; column-gap: 8px; row-gap: 2px; }
+  .score-card-area, .score-card-shop { font-size: 15px; }
+  .score-card-area { grid-column: 2; }
+  .score-card-shop { grid-column: 3; }
+  .score-card small { color: #563b00; font-size: 14px; white-space: nowrap; }
+  .score-card.predicted small { color: #123e69; }
+  .score-card.pink { background: #ffd2e6; color: #5c1036; }
+  .score-card.predicted.pink { background: #ebd5fa; color: #4b1f5f; }
+  .score-card.pink small { color: #70163e; }
+  .score-connectors { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+  canvas { display: block; width: 100%; height: auto; border-radius: 6px; cursor: pointer; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: #29485d; margin-top: 10px; }
+  .dot { display: inline-block; width: 12px; height: 12px; border: 1px solid #687e8b; border-radius: 50%; margin-right: 5px; }
+  .muted { color: #466478; font-size: 13px; }
+  .status { color: #174e6b; font-weight: bold; }
+  .status.error { color: #ac201d; }
+  :root[data-theme="dark"] .legend { color: #c5d5e5; }
+  :root[data-theme="dark"] .muted { color: #afc4d6; }
+  :root[data-theme="dark"] .status { color: #c6e7ff; }
+  :root[data-theme="dark"] .status.error { color: #ff9a94; }
+  @media (max-width: 700px) {
+    main { padding: 8px; overflow-wrap: anywhere; }
+    .panel { padding: 6px; }
+    .toolbar { display: grid; grid-template-columns: max-content repeat(2,minmax(0,1fr)); gap: 4px; }
+    .toolbar > button, .toolbar > span { min-width: 0; }
+    .toolbar #refresh, .toolbar #clock { grid-column: 1 / -1; }
+    .toolbar button { padding: 6px 3px; font-size: clamp(10px,3vw,13px); }
+    .selection-mode:not([hidden]) { display: contents; }
+    .selection-mode button { min-width: 0; white-space: normal; line-height: 1.2; }
+    .scoreboard { gap: 4px; }
+    .score-card { flex-direction: column; align-items: stretch; justify-content: center; gap: 2px; padding: 4px; border-width: 2px; font-size: clamp(10px,3vw,14px); }
+    .score-card-info { grid-template-columns: max-content minmax(0,max-content) minmax(0,1fr); column-gap: 3px; }
+    .score-card-area { grid-column: 1 / 3; }
+    .score-card-area, .score-card-shop { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .85em; }
+    .score-card small { font-size: .8em; white-space: normal; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>MATCHING WAVE <small>MW001</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
+  <dialog id="help-dialog" aria-labelledby="help-title">
+    <h2 id="help-title">MATCHING WAVEのヘルプ</h2>
+    <p id="source-note" class="muted">生成時刻を基準に過去120分以内の更新を使用します。データは60秒ごとに再取得します。停止中は時刻と自動取得を止めます。相手名は公開データから表示し、店舗名は表示しません。</p>
+    <button id="close-help" type="button">閉じる</button>
+  </dialog>
+  <div class="toolbar">
+    <button id="toggle" type="button" aria-pressed="false">▶ WAVING</button>
+    <button id="refresh" type="button">今すぐデータ取得</button>
+    <div id="selection-mode" class="selection-mode" role="group" aria-label="吹き出しの選び方" hidden>
+      <button id="mode-by-score" type="button" data-mode="byScore" aria-pressed="true">スコア順（黄色）</button>
+      <button id="mode-predicted" type="button" data-mode="predicted" aria-pressed="false">予測10枠（青色）</button>
+    </div>
+    <span id="clock" class="status"></span>
+  </div>
+  <p id="status" class="status" role="status">公開データを取得しています…</p>
+  <p id="viewer-status" class="status" role="status" hidden></p>
+    <section class="panel" aria-label="ランク別の予測到着図">
+      <div id="score-chart" class="score-chart">
+        <div id="scoreboard" class="scoreboard" aria-label="Viewerの選択候補" hidden></div>
+        <div class="viewport">
+          <canvas id="chart" width="1440" height="700" aria-label="公開データから仮定したランク別の予測タイミング。奥が未来、手前が現在"></canvas>
+        </div>
+        <svg id="score-connectors" class="score-connectors" aria-hidden="true"></svg>
+      </div>
+      <div class="legend">
+        <span><i class="dot" style="background:#e8f4ff"></i>実際の更新時刻</span>
+        <span><i class="dot" style="background:#ffc65b"></i>1・5・9…周期目</span>
+        <span><i class="dot" style="background:#68caff"></i>2・6・10…周期目</span>
+        <span><i class="dot" style="background:#8ee59c"></i>3・7・11…周期目</span>
+        <span><i class="dot" style="background:#b895ff"></i>4・8・12…周期目</span>
+        <span><i class="dot" style="background:#ff62ad;border:2px solid #ffc65b"></i>Pink管理対象（縁が周期色）</span>
+      </div>
+      <p class="muted">実時間の1秒につき1秒進みます。同じ秒・同じランクの円は横並びで、円の中心が時刻を表します。重なりを避けるため、混雑時は円を小さく表示します。円を選択すると相手の名前を表示します。レーン幅は表示範囲（今より前30秒〜先6分）にあるレコード数に比例し、周期による重複は除きます。0件のランクはレーンを表示しません。</p>
+    </section>
+</main>
+<script>
+"use strict";
+const SOURCE="https://pand-gthb.github.io/initialdac-round-data-auto-json-00/integrated_data.json";
+const RUBY_ID="dcb98f86f149cf71d3707a1592072e7838f0811140c24238820dff2b82602a85";
+const RANKS=["R1","R2","R3","R4","R5","R6","R7","R8","P-A","P-B","P-C","P-D","P-E","P-F","P-G"];
+const BANDS=[[1,99],[100,499],[500,999],[1000,4999],[5000,9999],[10000,49999],[50000,Infinity]];
+const CYCLE=345, HORIZON=360, WINDOW=30, MAX_AGE=120*60;
+const COLORS=["#e8f4ff","#ffc65b","#68caff","#8ee59c","#b895ff"];
+const cycleColor=cycle=>COLORS[cycle===0 ? 0 : 1+(cycle-1)%4];
+const $=id=>document.getElementById(id);
+$("open-help").addEventListener("click",()=>$("help-dialog").showModal());
+$("close-help").addEventListener("click",()=>$("help-dialog").close());
+const canvas=$("chart"), ctx=canvas.getContext("2d");
+const viewerLinked=new URLSearchParams(location.search).get("source")==="viewer";
+const clockFormat=new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+const dateFormat=new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
+let state=null, running=!viewerLinked, current=Math.floor(Date.now()/1000), selected=null, hitboxes=[], timer=null, refreshTimer=null, controller=null;
+let viewerScores=null, selectionMode="byScore";
+let active=!viewerLinked;
+let connectorAnchors=new Map();
+let scoreCardsSignature="", scoreShopWidth=-1;
+
+function identity(record) {
+  const name=typeof record?.name==="string" ? record.name.normalize("NFKC") : "";
+  const shop=typeof record?.shopname==="string" ? record.shopname.normalize("NFKC") : "";
+  return name.trim() && shop.trim() ? JSON.stringify([name,shop]) : null;
+}
+function parseJst(input) {
+  const m=/^(\d{4})[\/-](\d{2})[\/-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/.exec(String(input ?? ""));
+  if (!m) return NaN;
+  const [,y,mo,d,h,mi,s]=m.map(Number), ms=Date.UTC(y,mo-1,d,h-9,mi,s);
+  const check=new Date(ms+9*3600000);
+  if (check.getUTCFullYear()!==y || check.getUTCMonth()!==mo-1 || check.getUTCDate()!==d ||
+      check.getUTCHours()!==h || check.getUTCMinutes()!==mi || check.getUTCSeconds()!==s) return NaN;
+  return ms/1000;
+}
+function rankIndex(record) {
+  const star=Number(record.starCnt);
+  if (record.onlineBattleRankId===RUBY_ID && Number.isInteger(star) && star>=1 && star<=8) return star-1;
+  const pride=Number(record.pridePoint), band=BANDS.findIndex(([min,max])=>pride>=min && pride<=max);
+  return band<0 ? -1 : 8+band;
+}
+function prepare(json) {
+  const generated=parseJst(json?.generatedAt);
+  if (!Number.isFinite(generated) || !Array.isArray(json?.records)) throw new Error("データ生成時刻またはrecordsが不正です。");
+  const records=[], excluded={old:0,future:0,invalid:0,rank:0,phase:0}, identityCounts=new Map();
+  for (const record of json.records) {
+    const key=identity(record);
+    if (key) identityCounts.set(key,(identityCounts.get(key)||0)+1);
+    if (!record || typeof record!=="object" || Array.isArray(record)) { excluded.invalid++; continue; }
+    const update=parseJst(record.updateDate);
+    if (!Number.isFinite(update)) { excluded.invalid++; continue; }
+    if (!record.__recordOnly && update<generated-MAX_AGE) { excluded.old++; continue; }
+    if (!record.__recordOnly && update>generated) { excluded.future++; continue; }
+    const rank=rankIndex(record);
+    if (rank<0) { excluded.rank++; continue; }
+    const name=typeof record.name==="string" && record.name.trim() ? record.name.trim() : "名前不明";
+    const phase=viewerLinked ? record.wavePhase : {anchorAtMs:update*1000,cycleSec:CYCLE,anchorType:"last-update",pink:false};
+    const validPhase=Number.isFinite(phase?.anchorAtMs) && phase.anchorAtMs>0 &&
+      Number.isFinite(phase?.cycleSec) && phase.cycleSec>0 &&
+      ["last-update","pink-last-match"].includes(phase?.anchorType);
+    if (!validPhase) excluded.phase++;
+    records.push({id:records.length,rank,update,name,identity:key,
+      phase:validPhase ? phase : null,pink:phase?.pink===true,recordOnly:record.__recordOnly===true});
+  }
+  return {generated,generatedText:json.generatedAt,records,excluded,total:json.records.length,identityCounts,
+    phaseInfo:json.phaseInfo};
+}
+function visibleEvents(data,now) {
+  const result=[];
+  for (const record of data.records) {
+    if (!record.recordOnly && record.update>=now-WINDOW && record.update<=now+HORIZON) {
+      result.push({record,time:record.update,cycle:0});
+    }
+    if (!record.phase) continue;
+    const anchor=record.phase.anchorAtMs/1000, length=record.phase.cycleSec;
+    const first=Math.max(1,Math.floor((data.generated-anchor)/length)+1,Math.ceil((now-WINDOW-anchor)/length));
+    for (let cycle=first,time=anchor+first*length;time<=now+HORIZON;cycle++,time=anchor+cycle*length) {
+      result.push({record,time:Math.round(time),cycle});
+    }
+  }
+  return result;
+}
+function projection(lane,seconds) {
+  const u=Math.max(-WINDOW/HORIZON,Math.min(1,seconds/HORIZON)), scale=1-.6*u;
+  return {x:720+(lane-.5)*1305*scale,y:595-480*u,scale};
+}
+function line(a,b,color,width=1) {
+  ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.strokeStyle=color; ctx.lineWidth=width; ctx.stroke();
+}
+function text(value,x,y,color="#b8d0e5",size=15,align="center") {
+  ctx.fillStyle=color; ctx.font=`${size}px "Yu Gothic", Meiryo, sans-serif`; ctx.textAlign=align; ctx.fillText(value,x,y);
+}
+function marker(x,y,radius,color,highlight,pink) {
+  const strokeWidth=Math.min(pink?3:highlight?1.5:.6,radius);
+  ctx.beginPath(); ctx.arc(x,y,radius-strokeWidth/2,0,Math.PI*2);
+  ctx.fillStyle=pink?"#ff62ad":color; ctx.fill();
+  ctx.strokeStyle=pink?color:highlight?"#fff":"#182c3d";
+  ctx.lineWidth=strokeWidth;
+  ctx.stroke();
+}
+function layoutMarkers(groups,boundaries,now) {
+  const rows=RANKS.map(()=>[]), markers=[];
+  for (const group of groups) {
+    const midpoint=(boundaries[group.rank]+boundaries[group.rank+1])/2;
+    const base=projection(midpoint,group.time-now);
+    for (const event of group.events) {
+      const item={group,event,y:base.y,scale:base.scale,ry:Math.max(3,9*base.scale)};
+      rows[group.rank].push(item); markers.push(item);
+    }
+  }
+  for (let rank=0;rank<rows.length;rank++) {
+    const row=rows[rank], ends=[];
+    row.sort((a,b)=>a.y-b.y || a.event.cycle-b.event.cycle || a.event.record.id-b.event.record.id);
+    for (const item of row) {
+      let slot=ends.findIndex(end=>end<item.y-item.ry);
+      if (slot<0) { slot=ends.length; ends.push(0); }
+      item.slot=slot; ends[slot]=item.y+item.ry;
+    }
+    for (const item of row) {
+      const left=boundaries[rank], right=boundaries[rank+1], lane=left+(right-left)*(item.slot+.5)/ends.length;
+      item.x=projection(lane,item.group.time-now).x;
+      item.rx=Math.min(32*item.scale,1305*(right-left)*item.scale*.45/ends.length);
+    }
+  }
+  const byY=[...markers].sort((a,b)=>a.y-b.y);
+  const maxRy=Math.max(0,...byY.map(item=>item.ry));
+  for (let i=0;i<byY.length;i++) {
+    const a=byY[i];
+    for (let j=i+1;j<byY.length;j++) {
+      const b=byY[j], dy=b.y-a.y;
+      if (dy>=a.ry+maxRy) break;
+      const dx=Math.abs(b.x-a.x);
+      if (dx>=a.rx+b.rx || dy>=a.ry+b.ry) continue;
+      const horizontal=dx/(a.rx+b.rx), vertical=dy/(a.ry+b.ry);
+      if (horizontal>=vertical) { const factor=horizontal*.98; a.rx*=factor; b.rx*=factor; }
+      else { const factor=vertical*.98; a.ry*=factor; b.ry*=factor; }
+    }
+  }
+  return markers;
+}
+function choose(group,event=null) {
+  selected={rank:group.rank,time:group.time,recordId:event?.record.id ?? null,cycle:event?.cycle ?? null};
+  draw();
+}
+function getScoreMarkers(markers) {
+  if (!viewerScores || !state || viewerScores.generatedAt!==state.generatedText ||
+      Date.now()-viewerScores.evaluatedAt>25000 || Date.now()<viewerScores.evaluatedAt-5000) return [];
+  const scores=viewerScores[selectionMode];
+  const eligible=new Set(scores.filter(score=>score.unique && score.identity && state.identityCounts.get(score.identity)===1)
+    .map(score=>score.identity));
+  const nearest=new Map();
+  for (const item of markers) {
+    const key=item.event.record.identity;
+    if (!eligible.has(key)) continue;
+    const distance=Math.abs(item.group.time-current), previous=nearest.get(key);
+    if (!previous || distance<previous.distance) nearest.set(key,{item,distance});
+  }
+  return scores.map(score=>({score,item:score.unique && eligible.has(score.identity) ? nearest.get(score.identity)?.item || null : null}));
+}
+function fitScoreShops(board) {
+  ctx.save();
+  for (const shop of board.querySelectorAll(".score-card-shop")) {
+    const chars=Array.from(shop.title), width=shop.clientWidth;
+    if (!width) continue;
+    ctx.font=window.getComputedStyle(shop).font;
+    let fitted=shop.title;
+    if (ctx.measureText(fitted).width>width) {
+      fitted="…";
+      for (let count=chars.length-1;count>=2;count--) {
+        const left=Math.ceil(count/2), right=Math.floor(count/2);
+        const candidate=`${chars.slice(0,left).join("")}…${chars.slice(-right).join("")}`;
+        if (ctx.measureText(candidate).width<=width) { fitted=candidate; break; }
+      }
+    }
+    shop.textContent=fitted;
+  }
+  ctx.restore();
+}
+function connectorsIntersect(a,b,c,d) {
+  const cross=(p,q,r)=>(q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x);
+  const onSegment=(p,q,r)=>q.x>=Math.min(p.x,r.x)-1e-7 && q.x<=Math.max(p.x,r.x)+1e-7 &&
+    q.y>=Math.min(p.y,r.y)-1e-7 && q.y<=Math.max(p.y,r.y)+1e-7;
+  const values=[cross(a,b,c),cross(a,b,d),cross(c,d,a),cross(c,d,b)];
+  const sign=value=>Math.abs(value)<1e-7 ? 0 : Math.sign(value);
+  const [s1,s2,s3,s4]=values.map(sign);
+  return (s1*s2<0 && s3*s4<0) ||
+    (s1===0 && onSegment(a,c,b)) || (s2===0 && onSegment(a,d,b)) ||
+    (s3===0 && onSegment(c,a,d)) || (s4===0 && onSegment(c,b,d));
+}
+function connectorNearAnchor(point,start,end) {
+  const dx=end.x-start.x, dy=end.y-start.y, lengthSquared=dx*dx+dy*dy;
+  const t=lengthSquared ? Math.max(0,Math.min(1,((point.x-start.x)*dx+(point.y-start.y)*dy)/lengthSquared)) : 0;
+  const x=point.x-start.x-t*dx, y=point.y-start.y-t*dy;
+  return x*x+y*y<12*12;
+}
+function chooseConnectorAnchors(lines) {
+  const count=lines.length, steps=23, crossingLimit=count*(count-1)/2;
+  if (!count) return [];
+  const points=lines.map(line=>Array.from({length:steps},(_,i)=>({
+    x:line.left+line.width*(i+1)/24,y:line.bottom
+  })));
+  const costs=Array.from({length:count},()=>Array(count));
+  const minimum=Array.from({length:count},()=>Array(count).fill(0));
+  for (let i=0;i<count;i++) for (let j=i+1;j<count;j++) {
+    costs[i][j]=points[i].map(a=>points[j].map(b=>
+      Number(connectorsIntersect(a,lines[i].end,b,lines[j].end)) +
+      (crossingLimit+1)*(Number(connectorNearAnchor(a,b,lines[j].end)) +
+        Number(connectorNearAnchor(b,a,lines[i].end)))));
+    minimum[i][j]=Math.min(...costs[i][j].flat());
+  }
+  const pairCost=(i,a,j,b)=>i<j ? costs[i][j][a][b] : costs[j][i][b][a];
+  const total=choice=>{
+    let result=0;
+    for (let i=0;i<count;i++) for (let j=i+1;j<count;j++) result+=pairCost(i,choice[i],j,choice[j]);
+    return result;
+  };
+  const improve=choice=>{
+    for (let pass=0;pass<count;pass++) {
+      let changed=false;
+      for (let i=0;i<count;i++) {
+        let best=choice[i], bestCost=0;
+        for (let j=0;j<count;j++) if (i!==j) bestCost+=pairCost(i,best,j,choice[j]);
+        for (let k=0;k<steps;k++) {
+          let cost=0;
+          for (let j=0;j<count;j++) if (i!==j) cost+=pairCost(i,k,j,choice[j]);
+          if (cost<bestCost) { best=k; bestCost=cost; }
+        }
+        if (best!==choice[i]) { choice[i]=best; changed=true; }
+      }
+      if (!changed) break;
+    }
+    return choice;
+  };
+  const initial=lines.map(line=>connectorAnchors.get(line.key) ?? 4*((line.rank-1)%5+1)-1);
+  let best=improve([...initial]), bestCost=total(best);
+  const baseline=lines.map(line=>4*((line.rank-1)%5+1)-1);
+  const direct=lines.map((line,i)=>line.width>0
+    ? Math.max(0,Math.min(steps-1,Math.round((line.end.x-line.left)/line.width*24)-1)) : initial[i]);
+  for (const candidate of [baseline,direct]) {
+    improve(candidate);
+    const cost=total(candidate);
+    if (cost<bestCost) { best=candidate; bestCost=cost; }
+  }
+  let visited=0;
+  const selected=Array(count);
+  // Bound the search so that updating the animated chart stays responsive.
+  function search(depth,cost) {
+    if (bestCost===0 || visited++>=12000 || cost>=bestCost) return;
+    if (depth===count) { best=[...selected]; bestCost=cost; return; }
+    let bound=cost;
+    for (let i=depth;i<count;i++) {
+      let min=Infinity;
+      for (let k=0;k<steps;k++) {
+        let added=0;
+        for (let j=0;j<depth;j++) added+=pairCost(j,selected[j],i,k);
+        min=Math.min(min,added);
+      }
+      bound+=min;
+      for (let j=i+1;j<count;j++) bound+=minimum[i][j];
+    }
+    if (bound>=bestCost) return;
+    const options=Array.from({length:steps},(_,k)=>{
+      let added=0;
+      for (let j=0;j<depth;j++) added+=pairCost(j,selected[j],depth,k);
+      return {k,added};
+    }).sort((a,b)=>a.added-b.added || Math.abs(a.k-best[depth])-Math.abs(b.k-best[depth]));
+    for (const option of options) {
+      selected[depth]=option.k;
+      search(depth+1,cost+option.added);
+      if (visited>=12000 || bestCost===0) break;
+    }
+  }
+  search(0,0);
+  connectorAnchors=new Map(lines.map((line,i)=>[line.key,best[i]]));
+  return best.map((choice,i)=>points[i][choice]);
+}
+function showScoreboard(scoreMarkers) {
+  const board=$("scoreboard"), connectors=$("score-connectors"), chart=$("score-chart");
+  board.hidden=!viewerLinked || scoreMarkers.length===0;
+  if (board.hidden) { board.replaceChildren(); connectors.replaceChildren(); scoreCardsSignature=""; return; }
+  const signature=JSON.stringify([selectionMode,scoreMarkers.map(({score,item})=>[score.token,!!item,score.pink])]);
+  if (signature!==scoreCardsSignature) {
+  const cards=scoreMarkers.map(({score,item})=>{
+    const card=document.createElement("button"), info=document.createElement("span"), number=document.createElement("span");
+    const rank=document.createElement("span"), name=document.createElement("span"), area=document.createElement("span");
+    const shop=document.createElement("span"), value=document.createElement("small");
+    card.className=`score-card${selectionMode==="predicted"?" predicted":""}${score.pink?" pink":""}`;
+    card.type="button";
+    card.addEventListener("click",()=>{
+      try {
+        if (!running || !active) throw new Error("図が停止中です。再開してから選択してください。");
+        window.parent.matchingWaveSelect(score.token);
+      } catch (error) {
+        $("viewer-status").textContent=`送信できません：${error.message}`;
+      }
+    });
+    card.style.gridColumn=score.rank<=5 ? "1" : "2";
+    card.style.gridRow=String((score.rank-1)%5+1);
+    info.className="score-card-info";
+    number.textContent=`${score.rank}位`;
+    const rankNumber=rankIndex(score);
+    rank.textContent=rankNumber<0 ? "不明" : rankNumber<8 ? RANKS[rankNumber] : `P ${Number(score.pridePoint).toLocaleString("ja-JP")}`;
+    name.textContent=score.name || "名前不明";
+    area.className="score-card-area";
+    area.textContent=score.area || "エリア不明";
+    shop.className="score-card-shop";
+    shop.textContent=shop.title=score.shop || "店舗不明";
+    value.textContent=score.value===null ? "スコア不明" : `スコア ${score.value.toPrecision(4)}`;
+    if (!item) card.title="円を一意に照合できないか、表示範囲外のため線を表示できません。";
+    info.append(number,rank,name,area,shop);
+    card.append(info,value);
+    return card;
+  });
+  board.replaceChildren(...cards);
+  scoreCardsSignature=signature;
+  scoreShopWidth=-1;
+  }
+  const cards=[...board.children];
+  const chartRect=chart.getBoundingClientRect(), canvasRect=canvas.getBoundingClientRect();
+  if (scoreShopWidth!==chart.clientWidth) {
+    fitScoreShops(board);
+    scoreShopWidth=chart.clientWidth;
+  }
+  const lines=scoreMarkers.flatMap(({score,item},i)=>{
+    if (!item) return [];
+    const rect=cards[i].getBoundingClientRect();
+    return [{key:score.identity,left:rect.left-chartRect.left+chart.scrollLeft,width:rect.width,bottom:rect.bottom-chartRect.top,
+      rank:score.rank,end:{x:canvasRect.left-chartRect.left+chart.scrollLeft+item.x*canvasRect.width/canvas.width,
+        y:canvasRect.top-chartRect.top+item.y*canvasRect.height/canvas.height}}];
+  });
+  const anchors=chooseConnectorAnchors(lines);
+  const badgeScale=Math.max(.65,Math.min(1,canvasRect.width/850));
+  const strokes=lines.map((entry,i)=>{
+    const line=document.createElementNS("http://www.w3.org/2000/svg","line");
+    line.setAttribute("x1",anchors[i].x);
+    line.setAttribute("y1",anchors[i].y);
+    line.setAttribute("x2",entry.end.x);
+    line.setAttribute("y2",entry.end.y);
+    line.setAttribute("stroke","#2e7cff");
+    line.setAttribute("stroke-width","2.5");
+    return line;
+  });
+  const badgePositions=[];
+  const badges=lines.map((entry,i)=>{
+    const dx=anchors[i].x-entry.end.x, dy=anchors[i].y-entry.end.y, length=Math.hypot(dx,dy);
+    let best=null, bestOverlaps=Infinity;
+    for (const distance of [32,44,56,68,80].map(value=>value*badgeScale)) {
+      const fraction=length ? Math.min(distance,length/2)/length : 0;
+      const position={x:entry.end.x+dx*fraction,y:entry.end.y+dy*fraction};
+      const overlaps=badgePositions.filter(p=>Math.hypot(p.x-position.x,p.y-position.y)<28*badgeScale).length +
+        lines.filter((line,j)=>j!==i && Math.hypot(line.end.x-position.x,line.end.y-position.y)<18*badgeScale).length;
+      if (overlaps<bestOverlaps) { best=position; bestOverlaps=overlaps; }
+      if (!overlaps) break;
+    }
+    badgePositions.push(best);
+    const {x,y}=best;
+    const group=document.createElementNS("http://www.w3.org/2000/svg","g");
+    const circle=document.createElementNS("http://www.w3.org/2000/svg","circle");
+    const number=document.createElementNS("http://www.w3.org/2000/svg","text");
+    group.setAttribute("class","connector-rank");
+    circle.setAttribute("cx",x); circle.setAttribute("cy",y); circle.setAttribute("r",String(13*badgeScale));
+    circle.setAttribute("fill","#ffffff"); circle.setAttribute("stroke","#174f9d"); circle.setAttribute("stroke-width","2");
+    number.setAttribute("x",x); number.setAttribute("y",y); number.setAttribute("text-anchor","middle");
+    number.setAttribute("dominant-baseline","central"); number.setAttribute("fill","#123457");
+    number.setAttribute("font-size",String(15*badgeScale)); number.setAttribute("font-weight","bold");
+    number.textContent=String(entry.rank);
+    group.append(circle,number);
+    return group;
+  });
+  connectors.replaceChildren(...strokes,...badges);
+}
+function draw() {
+  const dark=document.documentElement.dataset.theme==="dark";
+  const background=dark?"#091725":"#eaf3f7", foreground=dark?"#b9cfdf":"#29485d";
+  const emphasis=dark?"#ffe68f":"#744c00";
+  ctx.clearRect(0,0,canvas.width,canvas.height); ctx.fillStyle=background; ctx.fillRect(0,0,canvas.width,canvas.height);
+  $("clock").textContent=`表示時刻 ${clockFormat.format(new Date(current*1000))} ／ ${running?"進行中":"停止中"}`;
+  if (!state) { text("データ取得待ち",720,350,foreground,20); return; }
+  const visible=visibleEvents(state,current), byRank=RANKS.map(()=>new Set()), groups=new Map();
+  for (const event of visible) {
+    const rank=event.record.rank;
+    byRank[rank].add(event.record.id);
+    const key=`${rank}:${event.time}`;
+    if (!groups.has(key)) groups.set(key,{rank,time:event.time,events:[]});
+    groups.get(key).events.push(event);
+  }
+  const counts=byRank.map(set=>set.size), total=counts.reduce((sum,n)=>sum+n,0);
+  const boundaries=[0];
+  for (const count of counts) boundaries.push(boundaries[boundaries.length-1]+(total?count/total:0));
+  const farLeft=projection(0,HORIZON), farRight=projection(1,HORIZON), nearLeft=projection(0,0), nearRight=projection(1,0);
+  ctx.beginPath(); ctx.moveTo(farLeft.x,farLeft.y); ctx.lineTo(farRight.x,farRight.y); ctx.lineTo(nearRight.x,nearRight.y); ctx.lineTo(nearLeft.x,nearLeft.y);
+  ctx.closePath(); ctx.fillStyle=dark?"#102b3c":"#cfe3ed"; ctx.fill();
+  if (total && boundaries[8]<1) {
+    const pride=[projection(boundaries[8],HORIZON),farRight,nearRight,projection(boundaries[8],0)];
+    ctx.beginPath(); pride.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));
+    ctx.closePath(); ctx.fillStyle="rgba(129,82,170,.26)"; ctx.fill();
+  }
+  for (const boundary of new Set(boundaries)) line(projection(boundary,HORIZON),projection(boundary,0),dark?"#76a8bd":"#49798d",2);
+  for (let minutes=0;minutes*60<=HORIZON;minutes+=3) {
+    const a=projection(0,minutes*60), b=projection(1,minutes*60);
+    line(a,b,minutes===0?emphasis:dark?"#3f596b":"#7392a1",minutes===0?4:1);
+    text(minutes===0?"今":`+${minutes}分`,a.x-18,a.y+5,minutes===0?emphasis:foreground,16,"right");
+  }
+  text("奥：これから",720,70,foreground,18); text("手前：今（±30秒）",720,686,emphasis,18);
+  hitboxes=[];
+  const ordered=[...groups.values()].sort((a,b)=>b.time-a.time || a.rank-b.rank);
+  const markers=layoutMarkers(ordered,boundaries,current), scoreMarkers=getScoreMarkers(markers);
+  showScoreboard(scoreMarkers);
+  let selectedMarker=null;
+  for (const item of markers) {
+    const {group,event,x,y,rx,ry}=item;
+    const highlight=selected && selected.rank===group.rank && selected.time===group.time &&
+      (selected.recordId===null || (selected.recordId===event.record.id && selected.cycle===event.cycle));
+    const radius=Math.min(rx,ry);
+    const pink=event.record.pink;
+    marker(x,y,radius,cycleColor(event.cycle),highlight,pink);
+    if (highlight && selected.recordId!==null) selectedMarker=item;
+    hitboxes.push({x,y,radius:radius+2,group,event});
+  }
+  for (let r=0;r<RANKS.length;r++) {
+    if (!counts[r]) continue;
+    const lane=(boundaries[r]+boundaries[r+1])/2;
+    const near=projection(lane,0), far=projection(lane,HORIZON);
+    const anchor=projection(lane,r%2?70:25);
+    let angle=Math.atan2(far.y-near.y,far.x-near.x);
+    if (angle < -Math.PI/2) angle+=Math.PI;
+    ctx.save(); ctx.translate(anchor.x,anchor.y); ctx.rotate(angle);
+    const rankFont=Math.min(56,28*Math.max(1,850/canvas.getBoundingClientRect().width));
+    ctx.font=`bold ${rankFont}px "Yu Gothic", Meiryo, sans-serif`;
+    const width=ctx.measureText(RANKS[r]).width;
+    ctx.fillStyle=background; ctx.fillRect(-width/2-7,-rankFont*.82,width+14,rankFont*1.22);
+    ctx.strokeStyle=emphasis; ctx.lineWidth=2; ctx.strokeRect(-width/2-7,-rankFont*.82,width+14,rankFont*1.22);
+    ctx.textAlign="center"; ctx.fillStyle=dark?"#fff":"#173044"; ctx.fillText(RANKS[r],0,rankFont*.1);
+    ctx.restore();
+  }
+  if (selectedMarker) {
+    ctx.font='20px "Yu Gothic", Meiryo, sans-serif';
+    const name=selectedMarker.event.record.name, width=Math.min(1400,ctx.measureText(name).width+24);
+    const x=Math.max(10,Math.min(canvas.width-width-10,selectedMarker.x+12));
+    const y=Math.max(8,Math.min(canvas.height-38,selectedMarker.y-38));
+    ctx.fillStyle="#fff1bc"; ctx.fillRect(x,y,width,32);
+    ctx.save(); ctx.beginPath(); ctx.rect(x+4,y,width-8,32); ctx.clip();
+    text(name,x+12,y+23,"#332300",20,"left"); ctx.restore();
+  }
+  if (viewerLinked && viewerScores) {
+    const fresh=Date.now()-viewerScores.evaluatedAt<=25000 && Date.now()>=viewerScores.evaluatedAt-5000;
+    $("viewer-status").textContent=viewerScores.generatedAt!==state.generatedText
+      ? "Viewerと図のデータ世代が一致しないため吹き出しを非表示にしています。"
+      : fresh
+      ? `Viewer MONITOR 評価 ${clockFormat.format(new Date(viewerScores.evaluationTimeMs))} ／ ${selectionMode==="byScore"?"スコア順":"予測枠の選出順"} ${scoreMarkers.length}名。円と一意に照合できた ${scoreMarkers.filter(entry=>entry.item).length}名に線を表示。`
+      : "Viewerの評価が古いため吹き出しを非表示にしています。MONITORを確認してください。";
+  }
+  if (selected) {
+    const match=groups.get(`${selected.rank}:${selected.time}`);
+    const event=match && selected.recordId!==null
+      ? match.events.find(e=>e.record.id===selected.recordId && e.cycle===selected.cycle) : null;
+    if (!match || (selected.recordId!==null && !event)) selected=null;
+  }
+}
+async function refresh() {
+  if (controller) return;
+  const active=new AbortController(); controller=active; $("refresh").disabled=true;
+  $("status").classList.remove("error"); $("status").textContent="公開データを取得しています…";
+  const timeout=setTimeout(()=>active.abort(),60000);
+  try {
+    const response=await fetch(SOURCE,{cache:"no-store",signal:active.signal});
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const next=prepare(await response.json());
+    state=next; selected=null;
+    showStatus();
+    draw();
+  } catch (error) {
+    $("status").classList.add("error");
+    $("status").textContent=`データ取得失敗：${error.name==="AbortError"?"取得を中断またはタイムアウトしました":error.message}${state?"。前回取得分を表示中です。":"。"}`;
+  } finally {
+    clearTimeout(timeout); controller=null; $("refresh").disabled=false;
+  }
+}
+function showStatus() {
+  if (!state) return;
+  const age=Math.floor((current-state.generated)/60);
+  const e=state.excluded;
+  const phase=state.phaseInfo;
+  const cycleInfo=Number.isFinite(phase?.yellow) && Number.isFinite(phase?.pink)
+    ? ` ／ Viewer周期 Yellow ${phase.yellow.toFixed(1)}秒・Pink ${phase.pink.toFixed(1)}秒` : "";
+  $("status").textContent=`データ生成 ${dateFormat.format(new Date(state.generated*1000))}（表示時刻との差 ${age}分）／対象 ${state.records.length}件 / 全${state.total}件 ／ 除外：古い ${e.old}・生成後 ${e.future}・時刻不正 ${e.invalid}・ランク対象外 ${e.rank} ／ Phase不明（予測なし）${e.phase}件${cycleInfo}`;
+}
+function setRunning(enabled) {
+  const wasRunning=running;
+  running=enabled;
+  if (viewerLinked && running && !wasRunning) {
+    viewerScores=null; window.waveRevision++;
+    $("viewer-status").textContent="Viewerの最新データ・評価を待っています。";
+  }
+  $("toggle").textContent=running?"■ STOP":"▶ WAVING";
+  $("toggle").setAttribute("aria-pressed",String(running));
+  if (timer!==null) clearInterval(timer);
+  if (refreshTimer!==null) clearInterval(refreshTimer);
+  timer=null; refreshTimer=null;
+  if (running && active) {
+    current=Math.floor(Date.now()/1000);
+    if (!$("status").classList.contains("error")) showStatus();
+    timer=setInterval(()=>{current=Math.floor(Date.now()/1000); if (!$("status").classList.contains("error")) showStatus(); draw();},1000);
+    if (!viewerLinked) refreshTimer=setInterval(refresh,60000);
+  }
+  draw();
+}
+$("toggle").addEventListener("click",()=>{
+  if (running) { setRunning(false); return; }
+  setRunning(true);
+  if (viewerLinked) {
+    try { window.parent.matchingWaveStart(); }
+    catch (error) {
+      setRunning(false);
+      $("viewer-status").textContent=`開始できません：${error.message}`;
+    }
+  }
+});
+$("refresh").addEventListener("click",refresh);
+if (viewerLinked) {
+  window.waveRevision=0;
+  window.setWaveVisible=visible=>{
+    if (active===visible) return;
+    active=visible;
+    if (active) { viewerScores=null; window.waveRevision++; }
+    setRunning(running);
+  };
+  $("selection-mode").hidden=false;
+  $("selection-mode").addEventListener("click",event=>{
+    const button=event.target.closest("button[data-mode]");
+    if (!button) return;
+    selectionMode=button.dataset.mode;
+    for (const item of $("selection-mode").querySelectorAll("button[data-mode]")) {
+      item.setAttribute("aria-pressed",String(item===button));
+    }
+    draw();
+  });
+  $("refresh").hidden=true;
+  $("status").textContent="▶ WAVINGで図を表示します。";
+  $("viewer-status").hidden=false;
+  $("viewer-status").textContent="ViewerのMONITORを待っています。";
+  $("source-note").textContent="Viewerと同じ公開データ・記録由来候補を端末内で使用します。停止中は図と連携反映を停止します。予測10枠はスコア順位ではなくMONITORの選出順です。Pink管理対象はピンク系で表示します。Recorder内では吹き出しを押すと対戦情報に反映します。";
+  window.acceptViewerSnapshot=({dataset,scores,message})=>{
+    if (!running || !active) return false;
+    if (dataset) {
+      state=prepare(dataset); selected=null;
+      showStatus();
+    }
+    viewerScores=scores;
+    if (!scores) $("viewer-status").textContent=message;
+    draw();
+    return true;
+  };
+}
+window.setWaveTheme=theme=>{
+  if (theme!=="light" && theme!=="dark") throw new Error("MWのテーマが不正です。");
+  document.documentElement.dataset.theme=theme;
+  draw();
+};
+canvas.addEventListener("click",event=>{
+  const rect=canvas.getBoundingClientRect(), x=(event.clientX-rect.left)*canvas.width/rect.width, y=(event.clientY-rect.top)*canvas.height/rect.height;
+  const hit=hitboxes.reduce((best,p)=>{
+    const distance=((x-p.x)/p.radius)**2+((y-p.y)/p.radius)**2;
+    return distance<=1 && (!best || distance<best.distance) ? {group:p.group,event:p.event,distance} : best;
+  },null);
+  if (hit) choose(hit.group,hit.event);
+});
+window.addEventListener("resize",draw);
+setRunning(running);
+if (!viewerLinked) refresh();
+</script>
+</body>
+</html>

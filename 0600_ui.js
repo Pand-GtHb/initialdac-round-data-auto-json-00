@@ -270,13 +270,6 @@ function buildPlayerRowHTML(
     `startPlayerActionPress(event,${actionArgs(value, action)})`
   );
 
-  const rowStateClass =
-    isPinkPhase
-      ? "pink-phase"
-      : isPinkManaged
-          ? "pink-managed"
-          : "";
-
   const crossBucketClass =
     p.__crossBucket
       ? " cross-bucket"
@@ -284,7 +277,7 @@ function buildPlayerRowHTML(
 
   return `
     <tr
-      class="${rowStateClass}${crossBucketClass}"
+      class="${playerNameClass}${crossBucketClass}"
       data-updated="${escapeHtmlAttr(p.updateDate ?? "")}"
       data-name="${escapeHtmlAttr(p.name ?? "")}"
       data-shopname="${escapeHtmlAttr(fullShop)}"

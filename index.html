@@ -576,12 +576,21 @@ td.center { text-align:center; }
     body #viewer-filter-panel { padding: 10px 8px; }
     .viewer-overview { font-size: clamp(10px, 3.6vw, 14px); column-gap: 0.2em; }
 }
+body.wave-active #summaryView, body.wave-active #detailView, body.wave-active #matchingView { display: none !important; }
+body.wave-active #viewer-filter-panel, body.wave-active #logBox, body.wave-active .main-btn-group,
+body.wave-active #searchRow, body.wave-active .sub-btn-group, body.wave-active .summary-mode-nav { display: none !important; }
+body.wave-active > h2 { display: none; }
+body.wave-active { padding: 4px; }
+html[data-wave-theme="dark"] body.wave-active { background: #0a1322; color: #e7f2ff; }
+html[data-wave-theme="light"] body.wave-active { background: #f2f7fa; color: #173044; }
+#wavePanel[hidden] { display: none; }
+#waveFrame { width: 100%; border: 0; }
 </style>
 </head>
 
 <body>
 
-<h2>DAC Data Viewer <small>VAI</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
+<h2>DAC Data Viewer <small>VAJ</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
 <p id="backgroundError" role="alert" hidden></p>
 
 <div id="viewer-filter-panel">
@@ -709,6 +718,10 @@ td.center { text-align:center; }
   <div id="matchingHeader" class="mt10"></div>
   <div id="matchingArea" class="mt10"></div>
 </div>
+<section id="wavePanel" hidden>
+  <span id="waveBridgeStatus" role="status" aria-live="polite">MONITORの開始を待っています。</span>
+  <iframe id="waveFrame" title="MATCHING WAVE" loading="lazy"></iframe>
+</section>
 
 <!-- ★ サブ操作エリア（最下部に配置） -->
 <div class="sub-btn-group mt10" style="margin-top: 20px; border-top: 1px solid #ccc; padding-top: 10px;">
@@ -726,9 +739,10 @@ td.center { text-align:center; }
 <script src="0300_persistence.js?cb=27"></script>
 <script src="0400_data.js?cb=23"></script>
 <script src="0500_matching.js?cb=44"></script>
-<script src="0600_ui.js?cb=52"></script>
-<script src="0700_app.js?cb=76"></script>
+<script src="0600_ui.js?cb=53"></script>
+<script src="0700_app.js?cb=79"></script>
 <script src="0800_main.js?cb=39"></script>
+<script src="0900_matching_wave.js?cb=6"></script>
 <script src="record-poc/storage.js?v=118"></script>
 <script src="record-poc/backgrounds.js?v=3"></script>
 <script>

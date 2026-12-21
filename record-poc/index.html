@@ -7,13 +7,13 @@
   <title>DAC Data Recorder</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=189">
+  <link rel="stylesheet" href="./style.css?v=194">
   <script defer src="./catalog.js?v=186"></script>
   <script defer src="./model.js?v=173"></script>
   <script defer src="./storage.js?v=118"></script>
   <script defer src="./backgrounds.js?v=3"></script>
-  <script defer src="./maintenance.js?v=190"></script>
-  <script defer src="./app.js?v=190"></script>
+  <script defer src="./maintenance.js?v=194"></script>
+  <script defer src="./app.js?v=194"></script>
 </head>
 <body>
 <header><div class="header-row"><h1>DAC Data Recorder <small><span id="appVersion"></span></small></h1>
@@ -279,10 +279,6 @@
     </section>
   </section>
   <section id="viewer" hidden>
-    <div class="viewer-actions">
-      <button type="button" id="reloadViewer">Viewerを再読み込み</button>
-      <a href="https://pand-gthb.github.io/initialdac-round-data-auto-json-00/" target="_blank" rel="noopener noreferrer">Viewerを別画面で開く</a>
-    </div>
     <p id="viewerStatus" role="status" aria-live="polite"></p>
     <iframe id="viewerFrame" title="対戦相手 Viewer" allow="clipboard-write" referrerpolicy="no-referrer"></iframe>
   </section>

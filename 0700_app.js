@@ -2667,7 +2667,7 @@ function logRecordSend(request, outcome) {
   logEvent("record-send", {
     requestId: request.id, requestedAt: request.requestedAt,
     logSchemaVersion: ANALYSIS_LOG_SCHEMA_VERSION, scriptVersion: ANALYSIS_SCRIPT_VERSION,
-    action: request.action, name: request.name, shop: request.shop, outcome,
+    action: request.action, source: request.source, name: request.name, shop: request.shop, outcome,
     candidateEventId: request.candidateEventId
   }, { onError: message => logError(message) });
 }
@@ -2680,9 +2680,9 @@ function recordSendTimer(request) {
   }, 10000);
 }
 
-function sendToRecord(text, playerName = "", shopName = "", action = "name") {
+function sendToRecord(text, playerName = "", shopName = "", action = "name", source = "viewer") {
   const request = { id: crypto.randomUUID(), requestedAt: Date.now(),
-    action, name: playerName || text, shop: shopName,
+    action, source, name: playerName || text, shop: shopName,
     candidateEventId: State.matchingContext?.mode === "preview" ? null
       : State.latestCandidateEventIdForCopy ?? State.activeCandidateEventId ?? null };
   logRecordSend(request, "pending");
@@ -2705,12 +2705,33 @@ function sendToRecord(text, playerName = "", shopName = "", action = "name") {
   return true;
 }
 
+function sendWaveCandidate(player) {
+  if (!player || typeof player.name !== "string" || !player.name.trim()) {
+    throw new Error("相手名を取得できません。");
+  }
+  if (!isRecordFrame()) {
+    throw new Error("Recorder内で開いてから相手を選択してください。");
+  }
+  const stars = player.onlineBattleRankId === RUBY_ID && player.starCnt
+    ? "★".repeat(Number(player.starCnt)) : (player.pridePoint ?? "");
+  const area = getAreaDisplayName(player.__recordOnly ? player.__homeArea ?? "" : player.area);
+  const shop = player.shopname ?? "";
+  const text = [stars, player.name, area, shop].join("\t").replace(/\r?\n/g, " ");
+  return sendToRecord(text, player.name, shop, "four", "mw");
+}
+
 function setupRecordBridge() {
   if (!isRecordFrame()) return;
   window.addEventListener("message", event => {
     if (event.origin !== RECORD_PARENT_ORIGIN || event.source !== window.parent ||
         !event.data || event.data.channel !== RECORD_CHANNEL) return;
-    if (event.data.type === "snapshot") {
+    if (event.data.type === "theme" && ["light", "dark"].includes(event.data.theme)) {
+      window.recordTheme = event.data.theme;
+      if (typeof window.setMatchingWaveTheme === "function") window.setMatchingWaveTheme(event.data.theme);
+    } else if (event.data.type === "display" && ["viewer", "wave"].includes(event.data.mode)) {
+      if (typeof window.setMatchingWaveDisplay === "function") window.setMatchingWaveDisplay(event.data.mode);
+      else logError("MATCHING WAVEを表示できません。Viewerを再読み込みしてください。");
+    } else if (event.data.type === "snapshot") {
       try {
         const fingerprint = JSON.stringify(event.data.payload);
         const snapshotChanged = !recordBridgeConnected || fingerprint !== recordBridgeLastSnapshot;
@@ -9231,6 +9252,8 @@ async function init() {
 
     // State
     State,
+    sendWaveCandidate,
+    recordPopulation,
     isCurrentView,
     setCurrentView,
     refreshMonitor,

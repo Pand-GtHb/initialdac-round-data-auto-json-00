@@ -21,6 +21,7 @@
   const historyCardFilter = document.createElement("select");
   const detailsOpen = new Map();
   const sectionTabs = {
+    viewer: [["viewer", "１．Viewer"], ["wave", "２．MATCHING WAVE"]],
     entry: [["round", "１．ラウンド情報"], ["card", "２．カード情報"], ["battle", "３．対戦情報"]],
     summary: [["cards", "１．カード別"], ["days", "２．日別"], ["courses", "３．コース別"], ["history", "４．対戦相手"], ["teams", "５．対戦チーム"]],
     settings: [["master", "１．マスター登録"], ["display", "２．画面設定"], ["backup", "３．バックアップ"], ["maintenance", "４．保守・データ管理"]]
@@ -221,14 +222,14 @@
       postViewer({ type: "snapshot", id, payload, cardChanged: viewerCard !== null && viewerCard !== card });
       viewerCard = card;
       viewerSyncTimer = setTimeout(() => {
-        $("viewerStatus").textContent = "Viewerから同期の応答がありません。再読み込みしてください。";
+        $("viewerStatus").textContent = "Viewerから同期の応答がありません。ページを再読み込みしてください。";
         viewerReady = false;
         try { postViewer({ type: "clear" }); }
         catch (error) { report(new Error(`Viewerへの同期停止通知に失敗しました。（${error.message}）`)); }
       }, 10000);
       scheduleViewerDay();
     } catch (error) {
-      $("viewerStatus").textContent = "Viewerへの同期に失敗しました。再読み込みしてください。";
+      $("viewerStatus").textContent = "Viewerへの同期に失敗しました。ページを再読み込みしてください。";
       viewerReady = false;
       try { postViewer({ type: "clear" }); }
       catch (clearError) { report(new Error(`Viewerへの同期停止通知に失敗しました。（${clearError.message}）`)); }
@@ -244,19 +245,17 @@
     $("viewerStatus").textContent = "Viewerを読み込み中です。";
     $("viewerFrame").src = viewerUrl;
     viewerLoadTimer = setTimeout(() => {
-      if (!viewerReady) $("viewerStatus").textContent = "Viewerと接続できません。通信状態を確認して再読み込みしてください。";
+      if (!viewerReady) $("viewerStatus").textContent = "Viewerと接続できません。通信状態を確認してページを再読み込みしてください。";
     }, 15000);
   }
   function showTab(id) {
     activeTab = id;
-    for (const tab of [...Object.keys(sectionTabs), "viewer"]) $(tab).hidden = tab !== id;
+    for (const tab of Object.keys(sectionTabs)) $(tab).hidden = tab !== id;
     for (const button of document.querySelectorAll("[data-tab]")) button.setAttribute("aria-pressed", String(button.dataset.tab === id));
-    $("subtabs").hidden = id === "viewer";
     if (id === "viewer") {
       if (!$("viewerFrame").hasAttribute("src")) loadViewer();
-    } else {
-      showSection(id, selectedSections[id]);
     }
+    showSection(id, selectedSections[id]);
     if (id === "summary" && state) {
       renderSummary();
       renderOpponentTeams();
@@ -264,7 +263,11 @@
   }
   function showSection(tab, section) {
     selectedSections[tab] = section;
-    for (const panel of $(tab).querySelectorAll("[data-subpanel]")) panel.hidden = panel.dataset.subpanel !== section;
+    if (tab === "viewer") {
+      if (tab === activeTab && viewerReady) postViewer({ type: "display", mode: section });
+    } else {
+      for (const panel of $(tab).querySelectorAll("[data-subpanel]")) panel.hidden = panel.dataset.subpanel !== section;
+    }
     if (tab !== activeTab) return;
     const navigation = $("subtabs");
     if (navigation.dataset.tab !== tab) {
@@ -1846,6 +1849,7 @@
   function renderTheme() {
     const dark = state.settings.theme === "dark";
     document.documentElement.dataset.theme = dark ? "dark" : "light";
+    if (viewerReady) postViewer({ type: "theme", theme: dark ? "dark" : "light" });
     $("themeToggle").setAttribute("aria-label", dark ? "明色に切替" : "暗色に切替");
     $("themeToggle").title = dark ? "明色に切替" : "暗色に切替";
     $("themeToggle").setAttribute("aria-pressed", String(dark));
@@ -2076,7 +2080,6 @@
     });
     row.querySelector("button").onclick = () => run(() => updateBackground(row, null));
   }
-  $("reloadViewer").onclick = loadViewer;
   window.addEventListener("message", event => {
     if (event.origin !== viewerOrigin || event.source !== $("viewerFrame").contentWindow ||
         !event.data || event.data.channel !== viewerChannel) return;
@@ -2088,6 +2091,8 @@
       viewerReady = true;
       clearTimeout(viewerLoadTimer);
       $("viewerStatus").textContent = "Viewerと実績を同期しています。";
+      if (state) postViewer({ type: "theme", theme: state.settings.theme === "dark" ? "dark" : "light" });
+      if (activeTab === "viewer") postViewer({ type: "display", mode: selectedSections.viewer });
       if (state) void flush().then(() => sendViewerSnapshot(state), error => {
         reportPersistenceFailure(error);
       });
@@ -2102,7 +2107,7 @@
       clearTimeout(viewerSyncTimer);
       viewerReady = false;
       clearTimeout(viewerDayTimer);
-      $("viewerStatus").textContent = "Viewerで実績を反映できません。Viewerを再読み込みしてください。";
+      $("viewerStatus").textContent = "Viewerで実績を反映できません。ページを再読み込みしてください。";
       report(new Error("Viewerが実績の同期を拒否しました。"));
       return;
     }
