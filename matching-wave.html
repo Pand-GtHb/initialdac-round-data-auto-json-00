@@ -39,15 +39,15 @@
   .score-chart { position: relative; }
   .scoreboard { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: repeat(5,minmax(46px,auto)); gap: 6px 12px; margin-bottom: 12px; }
   .scoreboard[hidden] { display: none; }
-  .score-card { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 12px; border: 3px solid #4b5563; border-radius: 8px; background: #e5e7eb; color: #111827; font-size: 18px; font-weight: bold; overflow-wrap: anywhere; }
+  .score-card { position: relative; z-index: 2; display: grid; grid-template-columns: minmax(0,1fr) max-content; align-items: center; gap: 0 8px; padding: 7px 12px; border: 3px solid #4b5563; border-radius: 8px; background: #e5e7eb; color: #111827; font-size: 18px; font-weight: bold; overflow-wrap: anywhere; }
   button.score-card { width: 100%; text-align: left; font-family: inherit; cursor: pointer; }
   .score-card.predicted { background: #d3ecff; border-color: #1663b6; color: #123457; }
-  .score-card-info { display: grid; grid-template-columns: max-content minmax(4.5em,max-content) minmax(0,1fr); min-width: 0; column-gap: 8px; row-gap: 2px; }
+  .score-card-info { display: grid; grid-column: 1; grid-row: 1 / 3; grid-template-columns: max-content minmax(4.5em,max-content) minmax(0,1fr); min-width: 0; column-gap: 8px; row-gap: 2px; }
   .score-card-name { min-width: 0; font-size: 1.2em; white-space: nowrap; overflow: hidden; }
   .score-card-area, .score-card-shop { font-size: 15px; }
   .score-card-area { grid-column: 2; }
   .score-card-shop { grid-column: 3; }
-  .score-card small { color: #374151; font-size: 14px; white-space: nowrap; }
+  .score-card small { grid-column: 2; justify-self: end; color: #374151; font-size: 14px; white-space: nowrap; }
   .score-card.predicted small { color: #123e69; }
   .score-card.pink { background: #ffd2e6; color: #5c1036; }
   .score-card.predicted.pink { background: #ebd5fa; color: #4b1f5f; }
@@ -96,18 +96,19 @@
     .selection-mode:not([hidden]) { display: contents; }
     .selection-mode button { min-width: 0; white-space: normal; line-height: 1.2; }
     .scoreboard { gap: 4px; }
-    .score-card { flex-direction: column; align-items: stretch; justify-content: center; gap: 2px; padding: 4px; border-width: 2px; font-size: clamp(10px,3vw,14px); }
-    .score-card-info { grid-template-columns: max-content minmax(0,max-content) minmax(0,1fr); column-gap: 3px; }
-    .score-card-area { grid-column: 1 / 3; }
+    .score-card { align-items: stretch; gap: 2px; padding: 4px; border-width: 2px; font-size: clamp(10px,3vw,14px); }
+    .score-card-info { column-gap: 3px; }
     .score-card-area, .score-card-shop { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .85em; }
-    .score-card small { font-size: .8em; white-space: normal; }
+    .score-card small { font-size: .8em; }
   }
   @media (max-width: 850px) {
-    .score-card { flex-direction: column; align-items: stretch; justify-content: center; }
-    .score-card-info { grid-template-columns: max-content minmax(0,max-content) minmax(0,1fr); }
+    .score-card { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .score-card-info { grid-column: 1 / -1; grid-row: 1; grid-template-columns: max-content minmax(0,max-content) minmax(0,1fr); }
     .score-card-name { grid-column: 1 / -1; grid-row: 2; }
     .score-card-area { grid-column: 1 / 3; grid-row: 3; }
     .score-card-shop { grid-column: 3; grid-row: 3; min-width: 0; overflow: hidden; }
+    .score-card small { grid-column: auto; justify-self: start; min-width: 0; white-space: normal; }
+    .score-card small:last-child { justify-self: end; }
   }
   @media (max-width: 500px) {
     .phase-controls { grid-template-columns: 1fr; }
@@ -116,7 +117,7 @@
 </head>
 <body>
 <main>
-  <h1>MATCHING WAVE <small>MW004</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
+  <h1>MATCHING WAVE <small>MW005</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
   <dialog id="help-dialog" aria-labelledby="help-title">
     <h2 id="help-title">MATCHING WAVEのヘルプ</h2>
     <p id="source-note" class="muted">公開データの生成時刻を基準に過去120分以内の更新を使用します。WAVING中は60秒ごとに再取得し、STOPで表示時刻と自動取得を停止します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。</p>
