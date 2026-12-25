@@ -3472,7 +3472,7 @@ function loadManualPhase(storage = globalThis.localStorage) {
   };
 }
 
-function changeManualPhase(color, value, commit = false, storage = globalThis.localStorage) {
+function updateManualPhase(color, value, action, storage) {
   if (!["yellow", "pink"].includes(color) || !State.scoringConfig?.phase?.[color]) {
     throw new Error("Phase設定を利用できません。");
   }
@@ -3482,7 +3482,9 @@ function changeManualPhase(color, value, commit = false, storage = globalThis.lo
     pink: { ...State.manualPhase.pink }
   };
   const maxShift = State.scoringConfig.phase[color].maxShiftSec ?? 45;
-  if (commit) {
+  if (action === "reset") {
+    next[color] = { committed: 0, pending: 0 };
+  } else if (action === "commit") {
     next[color].committed = Number((next[color].committed + next[color].pending).toFixed(12));
     next[color].pending = 0;
   } else {
@@ -3501,6 +3503,14 @@ function changeManualPhase(color, value, commit = false, storage = globalThis.lo
   storage.setItem(MANUAL_PHASE_STORAGE_KEY, JSON.stringify(next));
   State.manualPhase = next;
   return getManualPhaseInfo();
+}
+
+function changeManualPhase(color, value, commit = false, storage = globalThis.localStorage) {
+  return updateManualPhase(color, value, commit ? "commit" : "pending", storage);
+}
+
+function resetManualPhase(color, storage = globalThis.localStorage) {
+  return updateManualPhase(color, null, "reset", storage);
 }
 
 /* =========================================================
@@ -9368,6 +9378,7 @@ async function init() {
     getManualPhaseInfo,
     loadManualPhase,
     changeManualPhase,
+    resetManualPhase,
     normalizeCopyAreaHistory,
     loadCopyAreaHistory,
     appendCopyAreaHistory,

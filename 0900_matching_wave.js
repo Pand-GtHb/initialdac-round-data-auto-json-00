@@ -161,7 +161,7 @@
     visible = mode === "wave";
     panel.hidden = !visible;
     document.body.classList.toggle("wave-active", visible);
-    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW003";
+    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW004";
     updateVisibility();
   };
   window.setMatchingWaveTheme = theme => {
@@ -183,6 +183,12 @@
   };
   window.matchingWaveChangePhase = (color, value, commit) => {
     const info = app.changeManualPhase(color, value, commit);
+    appliedEvaluation = null;
+    if (running) tick();
+    return info;
+  };
+  window.matchingWaveResetPhase = color => {
+    const info = app.resetManualPhase(color);
     appliedEvaluation = null;
     if (running) tick();
     return info;

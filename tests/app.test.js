@@ -1915,6 +1915,20 @@ test('manual phase remains separate from learning, survives reload and commits a
       setItem() { throw new Error('storage failed'); }
     }), /storage failed/);
     assert.equal(JSON.stringify(State.manualPhase), before);
+    ViewerApp.changeManualPhase('pink', 2, false, storage);
+    const beforeReset = JSON.stringify(State.manualPhase);
+    assert.throws(() => ViewerApp.resetManualPhase('pink', {
+      setItem() { throw new Error('storage failed'); }
+    }), /storage failed/);
+    assert.equal(JSON.stringify(State.manualPhase), beforeReset);
+    const result = ViewerApp.resetManualPhase('pink', storage);
+    assert.equal(result.pink.committed, 0);
+    assert.equal(result.pink.pending, 0);
+    assert.equal(result.pink.applied, result.pink.automatic);
+    assert.equal(result.yellow.pending, 8);
+    State.manualPhase.pink = { committed: -1, pending: 1 };
+    ViewerApp.loadManualPhase(storage);
+    assert.deepEqual(State.manualPhase.pink, { committed: 0, pending: 0 });
     State.manualPhase.yellow = { committed: 0, pending: 0 };
     const maxShift = State.scoringConfig.phase.yellow.maxShiftSec;
     for (let i = 0; i < maxShift * 10; i++) {
