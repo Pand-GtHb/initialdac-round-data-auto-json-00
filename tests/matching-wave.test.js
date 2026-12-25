@@ -348,7 +348,7 @@ test("検索候補が10人に含まれなくても対応する円へ線を表示
   assert.equal(scoreboard.hidden, true);
   assert.equal(connectors.children.length, 1);
   assert.deepEqual(connectors.children[0].attrs,
-    { x1: 70, y1: 40, x2: 200, y2: 180, stroke: "#278248", "stroke-width": "2.5" });
+    { x1: 70, y1: 40, x2: 200, y2: 180, stroke: "#14783b", "stroke-width": "5" });
   context.showScoreboard([], [], new Set());
   assert.equal(connectors.children.length, 0);
 });
@@ -548,6 +548,14 @@ test("吹き出しは再描画後も選択でき、引き出し線を維持す�
   assert.equal(selected, "1");
   context.showScoreboard(markers, [], new Set());
   assert.doesNotMatch(board.children[0].className, /search-match/);
+  assert.equal(svg.children[0].attrs.stroke, "#2e7cff");
+  assert.equal(svg.children[0].attrs["stroke-width"], "2.5");
+  const second = { score: { ...markers[0].score, token: "2", identity: "other", rank: 2 },
+    item: { x: 200, y: 300 } };
+  context.showScoreboard([...markers, second], [], new Set(["player"]));
+  assert.equal(svg.children[0].attrs.stroke, "#2e7cff");
+  assert.equal(svg.children[1].attrs.stroke, "#14783b");
+  assert.equal(svg.children[1].attrs["stroke-width"], "5");
   const search = context.createScoreCard({ ...markers[0].score, value: 0.123456 }, markers[0].item, true);
   assert.equal(search.children[1].textContent, "スコア 0.1235");
   const missing = context.createScoreCard({ ...markers[0].score, value: null }, markers[0].item, true);

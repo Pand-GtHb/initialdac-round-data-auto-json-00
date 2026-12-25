@@ -7,7 +7,9 @@
 <style>
   :root { color-scheme: light; font-family: "Yu Gothic", Meiryo, sans-serif; background: #f2f7fa; color: #173044; }
   :root[data-theme="dark"] { color-scheme: dark; background: #0a1322; color: #e7f2ff; }
-  :root.viewer-linked { background: transparent; }
+  /* A dark iframe canvas is opaque even with a transparent root background. */
+  :root.viewer-linked { color-scheme: light; background: transparent; }
+  :root.viewer-linked[data-theme="dark"] body { color-scheme: dark; }
   * { box-sizing: border-box; }
   body { margin: 0; }
   main { max-width: 1500px; margin: auto; padding: 22px; }
@@ -108,7 +110,7 @@
 </head>
 <body>
 <main>
-  <h1>MATCHING WAVE <small>MW002</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
+  <h1>MATCHING WAVE <small>MW003</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
   <dialog id="help-dialog" aria-labelledby="help-title">
     <h2 id="help-title">MATCHING WAVEのヘルプ</h2>
     <p id="source-note" class="muted">公開データの生成時刻を基準に過去120分以内の更新を使用します。WAVING中は60秒ごとに再取得し、STOPで表示時刻と自動取得を停止します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。</p>
@@ -543,21 +545,22 @@ function showScoreboard(scoreMarkers,searchMarkers,highlights) {
   const lines=scoreMarkers.flatMap(({score,item},i)=>{
     if (!item) return [];
     const rect=cards[i].getBoundingClientRect();
-    return [{key:score.identity,left:rect.left-chartRect.left+chart.scrollLeft,width:rect.width,bottom:rect.bottom-chartRect.top,
+    return [{key:score.identity,highlighted:highlights.has(score.identity),left:rect.left-chartRect.left+chart.scrollLeft,width:rect.width,bottom:rect.bottom-chartRect.top,
       rank:score.rank,end:{x:canvasRect.left-chartRect.left+chart.scrollLeft+item.x*canvasRect.width/canvas.width,
         y:canvasRect.top-chartRect.top+item.y*canvasRect.height/canvas.height}}];
   });
   const anchors=chooseConnectorAnchors(lines);
   const badgeScale=Math.max(.65,Math.min(1,canvasRect.width/850));
-  const strokes=lines.map((entry,i)=>{
+  const strokes=[], highlightedStrokes=[];
+  lines.forEach((entry,i)=>{
     const line=document.createElementNS("http://www.w3.org/2000/svg","line");
     line.setAttribute("x1",anchors[i].x);
     line.setAttribute("y1",anchors[i].y);
     line.setAttribute("x2",entry.end.x);
     line.setAttribute("y2",entry.end.y);
-    line.setAttribute("stroke","#2e7cff");
-    line.setAttribute("stroke-width","2.5");
-    return line;
+    line.setAttribute("stroke",entry.highlighted?"#14783b":"#2e7cff");
+    line.setAttribute("stroke-width",entry.highlighted?"5":"2.5");
+    (entry.highlighted?highlightedStrokes:strokes).push(line);
   });
   const badgePositions=[];
   const badges=lines.map((entry,i)=>{
@@ -594,11 +597,11 @@ function showScoreboard(scoreMarkers,searchMarkers,highlights) {
     line.setAttribute("y1",rect.bottom-chartRect.top);
     line.setAttribute("x2",canvasRect.left-chartRect.left+chart.scrollLeft+item.x*canvasRect.width/canvas.width);
     line.setAttribute("y2",canvasRect.top-chartRect.top+item.y*canvasRect.height/canvas.height);
-    line.setAttribute("stroke","#278248");
-    line.setAttribute("stroke-width","2.5");
+    line.setAttribute("stroke","#14783b");
+    line.setAttribute("stroke-width","5");
     return line;
   });
-  connectors.replaceChildren(...strokes,...searchStrokes,...badges);
+  connectors.replaceChildren(...strokes,...highlightedStrokes,...searchStrokes,...badges);
 }
 function draw() {
   const dark=document.documentElement.dataset.theme==="dark";

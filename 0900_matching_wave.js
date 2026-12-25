@@ -161,7 +161,7 @@
     visible = mode === "wave";
     panel.hidden = !visible;
     document.body.classList.toggle("wave-active", visible);
-    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW002";
+    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW003";
     updateVisibility();
   };
   window.setMatchingWaveTheme = theme => {
