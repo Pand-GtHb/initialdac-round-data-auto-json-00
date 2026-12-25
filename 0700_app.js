@@ -167,8 +167,6 @@ const STATE = {
 const ANALYSIS_SCRIPT_VERSION = "analysis-v25-phase-timing-shadow";
 const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v27_phase_timing";
 const MAX_LOG_LINES = 100;
-const MONITOR_INTERVAL_MS = 10000;
-let monitorLogSession = 0;
 const DEFAULT_FILTER_MINUTES = 120;
 const DEFAULT_MY_RANK_KEY = "R7";
 /*
@@ -465,7 +463,8 @@ function recordUnmatchedSearchMemo(forceCopy = false) {
     return;
   }
   if (isRecordFrame() && !forceCopy) {
-    sendToRecord(searchMemo, searchMemo, "", "memo");
+    const source = document.body.classList.contains("wave-active") ? "mw" : "viewer";
+    sendToRecord(searchMemo, searchMemo, "", "memo", source);
     return;
   }
   let temporaryInput = null;
@@ -665,11 +664,6 @@ const State = {
   matchingCrossBucketDiagnostics: null,
   matchingPinkCapDiagnostics: null,
   matchingOffsetSec: 0,
-  previewOffsetSec: 0,
-  monitorTimer: null,
-  monitorRefreshAtMs: null,
-  monitorIntervalMs: MONITOR_INTERVAL_MS,
-  monitorVisibilityHandler: null,
   matchingContext: {
     mode: "matching",
     clickedAtMs: null,
@@ -702,6 +696,10 @@ const State = {
   phaseAdjust: {
     yellow: 0,
     pink: 0
+  },
+  manualPhase: {
+    yellow: { committed: 0, pending: 0 },
+    pink: { committed: 0, pending: 0 }
   },
   pinkCycleState: null,
 
@@ -751,61 +749,8 @@ function isCurrentView(view) {
  [1110] View State:setCurrentView【State】（旧 [0210]）
 ========================================================= */
 function setCurrentView(view) {
-  if (view !== STATE.MATCHING) stopMonitor();
   State.currentView = view;
   updateReadyDataStatus();
-}
-
-function stopMonitor() {
-  if (State.monitorTimer !== null) {
-    clearTimeout(State.monitorTimer);
-    State.monitorTimer = null;
-  }
-  State.monitorRefreshAtMs = null;
-  ViewerUI?.syncMonitorCountdown?.();
-  if (State.monitorVisibilityHandler) {
-    document.removeEventListener("visibilitychange", State.monitorVisibilityHandler);
-    State.monitorVisibilityHandler = null;
-  }
-}
-
-function refreshMonitor() {
-  if (State.currentView !== STATE.MATCHING || State.matchingContext?.mode !== "preview") {
-    stopMonitor();
-    return;
-  }
-  if (document.hidden) return;
-  try {
-    showMatchingCandidates({
-      mode: "preview", offsetSec: State.previewOffsetSec, push: false
-    });
-    if (State.searchText) applyMatchingFilter(State.searchText);
-  } catch (error) {
-    stopMonitor();
-    logError(`MONITOR自動更新を停止しました：${error.message}`);
-  }
-}
-
-function startMonitor() {
-  stopMonitor();
-  State.monitorVisibilityHandler = () => {
-    if (document.hidden) {
-      if (State.monitorTimer !== null) clearTimeout(State.monitorTimer);
-      State.monitorTimer = null;
-      ViewerUI?.syncMonitorCountdown?.();
-    } else {
-      refreshMonitor();
-    }
-  };
-  document.addEventListener("visibilitychange", State.monitorVisibilityHandler);
-  if (!document.hidden) {
-    State.monitorRefreshAtMs = Date.now() + MONITOR_INTERVAL_MS;
-    State.monitorTimer = setTimeout(() => {
-      State.monitorTimer = null;
-      refreshMonitor();
-    }, MONITOR_INTERVAL_MS);
-  }
-  ViewerUI?.syncMonitorCountdown?.();
 }
 
 /* =========================================================
@@ -1284,6 +1229,11 @@ function applyScoringConfigJson(
 
   const resolvedConfig = resolveScoringConfig(json);
   State.scoringConfig = resolvedConfig;
+  try {
+    loadManualPhase();
+  } catch (error) {
+    logError(`Phase補正を復元できません：${error.message}`);
+  }
   initializePinkCycleState();
 
   const viewerDefaults =
@@ -2599,6 +2549,7 @@ function setRecordIntegration(snapshot, now = Date.now()) {
     if (select && [...select.options].some(option => option.value === snapshot.myRankKey)) {
       select.value = snapshot.myRankKey;
     }
+    notifyRecordToolbar();
   } else {
     logWarn("[記録連携] 記録アプリのルビーの星数が未設定のため、自ランクはViewerで確認してください。");
   }
@@ -2622,6 +2573,17 @@ const RECORD_PARENT_ORIGIN = "https://pand-gthb.github.io";
 let recordBridgeConnected = false;
 let recordBridgeLastSnapshot = "";
 const recordBridgePending = new Map();
+let recordToolbarActive = false, recordToolbarSeq = 0, recordToolbarToken = "";
+
+function notifyRecordToolbar() {
+  if (!recordToolbarActive) return;
+  const search = document.getElementById("searchInput");
+  const rank = document.getElementById("myRankSelect");
+  if (search && rank) window.parent.postMessage({
+    channel: RECORD_CHANNEL, type: "toolbar-state", seq: recordToolbarSeq, token: recordToolbarToken,
+    search: search.value, rank: rank.value
+  }, RECORD_PARENT_ORIGIN);
+}
 
 function showRecordBridgeStatus(connected) {
   const status = document.getElementById("recordLinkStatus");
@@ -2683,7 +2645,7 @@ function recordSendTimer(request) {
 function sendToRecord(text, playerName = "", shopName = "", action = "name", source = "viewer") {
   const request = { id: crypto.randomUUID(), requestedAt: Date.now(),
     action, source, name: playerName || text, shop: shopName,
-    candidateEventId: State.matchingContext?.mode === "preview" ? null
+    candidateEventId: source === "mw" || State.matchingContext?.mode === "preview" ? null
       : State.latestCandidateEventIdForCopy ?? State.activeCandidateEventId ?? null };
   logRecordSend(request, "pending");
   if (!recordBridgeConnected) {
@@ -2722,10 +2684,31 @@ function sendWaveCandidate(player) {
 
 function setupRecordBridge() {
   if (!isRecordFrame()) return;
+  window.notifyRecordToolbar = notifyRecordToolbar;
   window.addEventListener("message", event => {
     if (event.origin !== RECORD_PARENT_ORIGIN || event.source !== window.parent ||
         !event.data || event.data.channel !== RECORD_CHANNEL) return;
-    if (event.data.type === "theme" && ["light", "dark"].includes(event.data.theme)) {
+    if (event.data.type === "toolbar-init" && typeof event.data.token === "string" && event.data.token) {
+      recordToolbarActive = true;
+      recordToolbarSeq = 0;
+      recordToolbarToken = event.data.token;
+      document.body.classList.add("record-toolbar");
+      notifyRecordToolbar();
+    } else if (event.data.type === "toolbar-set" && recordToolbarActive && event.data.token === recordToolbarToken &&
+               Number.isSafeInteger(event.data.seq) && event.data.seq > recordToolbarSeq &&
+               typeof event.data.value === "string") {
+      const input = document.getElementById(event.data.field === "search" ? "searchInput"
+        : event.data.field === "rank" ? "myRankSelect" : "");
+      if (!input || (event.data.field === "rank" && ![...input.options].some(option => option.value === event.data.value))) return;
+      recordToolbarSeq = event.data.seq;
+      input.value = event.data.value;
+      input.dispatchEvent(new Event(event.data.field === "search" ? "input" : "change", { bubbles: true }));
+      notifyRecordToolbar();
+    } else if (event.data.type === "toolbar-unmatched" && recordToolbarActive && event.data.token === recordToolbarToken &&
+               typeof event.data.menu === "boolean") {
+      if (event.data.menu) showPlayerActionMenu({ preventDefault() {} }, "", "", "", "memo");
+      else recordUnmatchedSearchMemo();
+    } else if (event.data.type === "theme" && ["light", "dark"].includes(event.data.theme)) {
       window.recordTheme = event.data.theme;
       if (typeof window.setMatchingWaveTheme === "function") window.setMatchingWaveTheme(event.data.theme);
     } else if (event.data.type === "display" && ["viewer", "wave"].includes(event.data.mode)) {
@@ -3454,6 +3437,72 @@ function hasSamePlayerRecentClick(player) {
  [LAYER 7000] Phase Calculation
  ################################################################# */
 
+const MANUAL_PHASE_STORAGE_KEY = "initialdac_viewer_manual_phase_v1";
+
+function getPhaseInfo(color) {
+  const cfg = State.scoringConfig?.phase?.[color] ?? {};
+  const base = cfg.baseCycleSec ?? 345;
+  const maxShift = cfg.maxShiftSec ?? 45;
+  const manual = State.manualPhase[color];
+  const automatic = base + clamp(State.phaseAdjust?.[color] ?? 0, -maxShift, maxShift);
+  const learned = automatic + manual.committed;
+  return { automatic, committed: manual.committed, learned, pending: manual.pending, applied: learned + manual.pending, maxShift };
+}
+
+function getManualPhaseInfo() {
+  return { yellow: getPhaseInfo("yellow"), pink: getPhaseInfo("pink") };
+}
+
+function loadManualPhase(storage = globalThis.localStorage) {
+  if (!storage) throw new Error("Phase補正の保存領域を利用できません。");
+  const raw = storage.getItem(MANUAL_PHASE_STORAGE_KEY);
+  if (raw === null) return;
+  const data = JSON.parse(raw);
+  for (const color of ["yellow", "pink"]) {
+    const maxShift = State.scoringConfig?.phase?.[color]?.maxShiftSec ?? 45;
+    if (!Number.isFinite(data?.[color]?.committed) || !Number.isFinite(data?.[color]?.pending) ||
+        Math.abs(data[color].committed) > maxShift || Math.abs(data[color].pending) > maxShift ||
+        Math.abs(Number((data[color].committed + data[color].pending).toFixed(12))) > maxShift) {
+      throw new Error("保存されたPhase補正値が不正です。");
+    }
+  }
+  State.manualPhase = {
+    yellow: { ...data.yellow },
+    pink: { ...data.pink }
+  };
+}
+
+function changeManualPhase(color, value, commit = false, storage = globalThis.localStorage) {
+  if (!["yellow", "pink"].includes(color) || !State.scoringConfig?.phase?.[color]) {
+    throw new Error("Phase設定を利用できません。");
+  }
+  if (!storage) throw new Error("Phase補正の保存領域を利用できません。");
+  const next = {
+    yellow: { ...State.manualPhase.yellow },
+    pink: { ...State.manualPhase.pink }
+  };
+  const maxShift = State.scoringConfig.phase[color].maxShiftSec ?? 45;
+  if (commit) {
+    next[color].committed = Number((next[color].committed + next[color].pending).toFixed(12));
+    next[color].pending = 0;
+  } else {
+    if (!Number.isFinite(value)) throw new Error("Phase補正には数値を入力してください。");
+    next[color].pending = value;
+  }
+  if (Math.abs(next[color].committed) > maxShift || Math.abs(next[color].pending) > maxShift ||
+      Math.abs(Number((next[color].committed + next[color].pending).toFixed(12))) > maxShift) {
+    throw new Error(`手動補正の合計は±${maxShift}秒以内にしてください。`);
+  }
+  const cfg = State.scoringConfig.phase[color];
+  const cycle = (cfg.baseCycleSec ?? 345) +
+    clamp(State.phaseAdjust?.[color] ?? 0, -maxShift, maxShift) +
+    next[color].committed + next[color].pending;
+  if (cycle <= 0) throw new Error("補正後の周期は0秒より大きくしてください。");
+  storage.setItem(MANUAL_PHASE_STORAGE_KEY, JSON.stringify(next));
+  State.manualPhase = next;
+  return getManualPhaseInfo();
+}
+
 /* =========================================================
  [7000] Cycle Learning:calcYellowCycle【State】（旧 [7220]）
 ========================================================= */
@@ -3487,14 +3536,7 @@ function calcYellowCycle(opts = {}) {
    * そのまま読むだけの純粋な参照とする。
    */
   if (!learn) {
-    return (
-      base +
-      clamp(
-        State.phaseAdjust?.yellow ?? 0,
-        -maxShift,
-        maxShift
-      )
-    );
+    return getPhaseInfo("yellow").applied;
   }
 
   const samples =
@@ -3716,14 +3758,7 @@ function calcPinkCycle(
    * だけ学習・上書きを行う。
    */
   if (!learn) {
-    return (
-      base +
-      clamp(
-        State.phaseAdjust?.pink ?? 0,
-        -maxShift,
-        maxShift
-      )
-    );
+    return getPhaseInfo("pink").applied;
   }
 
   const foldedList = [];
@@ -5185,22 +5220,22 @@ function buildMatchingCandidates(
     saveEvent = false,
     clickedAtMs = Date.now(),
     mode = "matching",
-    offsetSec = 0
+    offsetSec = 0,
+    resultState = State
   } = {}
 ) {
-  if (expireRecordIntegration()) applyFilters();
+  const isolated = resultState !== State;
+  if (isolated && (saveEvent || mode !== "preview")) {
+    throw new Error("独立した候補評価はpreviewモードのみ対応しています。");
+  }
+  if (!isolated && expireRecordIntegration()) applyFilters();
 
-  if (!saveEvent) {
+  if (!isolated && !saveEvent) {
     State.latestCandidateEventIdForCopy =
       null;
   }
 
-  if (mode === "preview" &&
-      (State.currentView !== STATE.MATCHING || State.matchingContext?.mode !== "preview")) {
-    monitorLogSession++;
-  }
-
-  State.matchingContext = {
+  resultState.matchingContext = {
     mode,
     clickedAtMs,
     evaluationTimeMs,
@@ -5303,7 +5338,7 @@ function buildMatchingCandidates(
     });
   const afterCooldownSet = new Set(afterCooldown);
   const cooldownExcluded = filteredByUi.filter(p => !afterCooldownSet.has(p));
-  State.matchingCooldownHeld =
+  resultState.matchingCooldownHeld =
     cooldownExcluded
       .map(p => {
         const click = (State.recentClicks || []).find(
@@ -5318,9 +5353,9 @@ function buildMatchingCandidates(
       })
       .filter(Boolean)
       .sort((a, b) => a.index - b.index);
-  State.matchingFilteredPopulationCount =
+  resultState.matchingFilteredPopulationCount =
     filteredByUi.length;
-  State.matchingCooldownExcludedCandidates =
+  resultState.matchingCooldownExcludedCandidates =
     cooldownExcluded
       .map(p => ({
         name: p.name,
@@ -5350,7 +5385,7 @@ function buildMatchingCandidates(
       ) + 1;
   });
 
-  State.matchingTierCounts =
+  resultState.matchingTierCounts =
     tierCounts;
 
   /* =====================================
@@ -5400,7 +5435,7 @@ function buildMatchingCandidates(
     scoredAll
   );
 
-  State.matchingScoredAll =
+  resultState.matchingScoredAll =
     scoredAll;
 
   const scoreEligible =
@@ -5417,10 +5452,10 @@ function buildMatchingCandidates(
         getCandidateSelectionScore(a)
     );
 
-  State.matchingRankedAll =
+  resultState.matchingRankedAll =
     rankedByScore;
 
-  State.matchingRankedAll.forEach(
+  resultState.matchingRankedAll.forEach(
     (p, i) => {
       p.__scoreRank = i + 1;
     }
@@ -5440,7 +5475,7 @@ function buildMatchingCandidates(
     buildRankPopulationSnapshot(
       filteredByUi
     );
-  State.matchingFilteredPopulationSnapshot =
+  resultState.matchingFilteredPopulationSnapshot =
     filteredPopulation;
 
   const slotBucketProbabilities =
@@ -5472,7 +5507,7 @@ function buildMatchingCandidates(
       mapRankKeyToTierKey(State.myRankKey),
       { advancePrideBudget: saveEvent && mode === "matching" }
     );
-  State.matchingSlotAllocationDiagnostics =
+  resultState.matchingSlotAllocationDiagnostics =
     adjustedSlotPlan.diagnostics;
 
   const normalSelected =
@@ -5480,11 +5515,12 @@ function buildMatchingCandidates(
       scoreEligible,
       slotCounts.normal,
       slotBucketProbabilities,
-      adjustedSlotPlan.plan
+      adjustedSlotPlan.plan,
+      { state: resultState, scoringConfig: State.scoringConfig }
     );
   if (threeGroupPlan) {
-    State.matchingSlotAllocationDiagnostics.slotPlanAfterAdjustment =
-      State.matchingSlotPlan.map(entry => ({ ...entry }));
+    resultState.matchingSlotAllocationDiagnostics.slotPlanAfterAdjustment =
+      resultState.matchingSlotPlan.map(entry => ({ ...entry }));
   }
 
   const crossBucketSelected =
@@ -5525,7 +5561,7 @@ function buildMatchingCandidates(
 
   const pinkManagedCount = finalSelected.filter(p => p.__detail?.isPinkManaged).length;
 
-  State.matchingCrossBucketDiagnostics = {
+  resultState.matchingCrossBucketDiagnostics = {
     crossBucketSlotCount:
       slotCounts.crossBucket,
     wildcardSlotCount:
@@ -5562,7 +5598,7 @@ function buildMatchingCandidates(
         )
   };
 
-  State.matchingPinkCapDiagnostics = {
+  resultState.matchingPinkCapDiagnostics = {
     pinkCapEnabled: false,
     maxPinkManagedSlots: null,
     pinkManagedSlotsBeforeCap: pinkManagedCount,
@@ -5578,10 +5614,10 @@ function buildMatchingCandidates(
     }
   );
 
-  State.matchingList =
+  resultState.matchingList =
     finalSelected;
 
-  State.matchingResurfacing = null;
+  resultState.matchingResurfacing = null;
   if (mode === "matching") {
     const resurfacing = buildCandidateResurfacingDiagnostics(scoredAll, {
       current: finalSelected,
@@ -5596,8 +5632,8 @@ function buildMatchingCandidates(
     };
   }
 
-  log(
-    `${mode === "preview" ? "MONITOR候補生成" : "候補生成"}: Base=${base.length} / Selected=${finalSelected.length}` +
+  if (!isolated) log(
+    `候補生成: Base=${base.length} / Selected=${finalSelected.length}` +
     `（通常${normalSelected.length}＋バケット横断${crossBucketSelected.length}` +
     `＋ワイルドカード${wildcardSelected.length}` +
     `／Pink ${pinkManagedCount}人・上限なし）` +
@@ -5610,8 +5646,7 @@ function buildMatchingCandidates(
           .map(transfer => `${transfer.from}→${transfer.to}(+1)`).join(",")}` +
         ` population=${JSON.stringify(State.matchingSlotAllocationDiagnostics.population.shares)}`
       : ""}` +
-    `  Yellow周期=${Math.round(calcYellowCycle())}秒  Pink周期=${Math.round(calcPinkCycle())}秒`,
-    mode === "preview" ? { replaceKey: `monitor-candidates-${monitorLogSession}` } : undefined
+    `  Yellow周期=${Math.round(calcYellowCycle())}秒  Pink周期=${Math.round(calcPinkCycle())}秒`
   );
 
   if (saveEvent) {
@@ -5620,12 +5655,23 @@ function buildMatchingCandidates(
       evaluationTimeMs,
       offsetSec
     });
-  } else {
+  } else if (!isolated) {
     State.activeCandidateEventId =
       null;
   }
+  return resultState;
 }
 
+function evaluateWaveMatchingCandidates(evaluationTimeMs = Date.now()) {
+  if (expireRecordIntegration()) applyFilters();
+  applyReadyPrefetchedRoundData();
+  return buildMatchingCandidates({
+    mode: "preview",
+    clickedAtMs: evaluationTimeMs,
+    evaluationTimeMs,
+    resultState: {}
+  });
+}
 
 
 /* #################################################################
@@ -6009,8 +6055,7 @@ function applyMatchingFilter(
   const rankTableWrap =
     document.getElementById("matchingCrossRankTableWrapper");
 
-  const modeColor =
-    State.matchingContext?.mode === "preview" ? "#2563a6" : "#e91e63";
+  const modeColor = "#e91e63";
 
   if (!norm) {
     if (rankCountsEl) rankCountsEl.style.display = "flex";
@@ -6088,16 +6133,6 @@ function copyToClipboard(
   shopName = "",
   action = "copy"
 ) {
-  if (
-    isCurrentView(STATE.MATCHING) &&
-    State.matchingContext?.mode ===
-      "preview"
-  ) {
-    log(
-      "MONITORではコピー操作と実績記録を行いません"
-    );
-    return;
-  }
   if (isRecordFrame() && (action === "four" || action === "name")) {
     sendToRecord(text, playerName, shopName, action);
     return;
@@ -8676,8 +8711,6 @@ function showAreaDetail(
 function showMatchingCandidates(
   options = true
 ) {
-  stopMonitor();
-
   const normalizedOptions =
     typeof options === "boolean"
       ? {
@@ -8692,10 +8725,7 @@ function showMatchingCandidates(
   const push =
     normalizedOptions.push !== false;
 
-  const mode =
-    normalizedOptions.mode === "preview"
-      ? "preview"
-      : "matching";
+  const mode = "matching";
 
   applyReadyPrefetchedRoundData();
 
@@ -8703,11 +8733,6 @@ function showMatchingCandidates(
     Number(
       normalizedOptions.offsetSec
     ) || 0;
-
-  if (mode === "preview") {
-    State.latestCandidateEventIdForCopy =
-      null;
-  }
 
   const clickedAtMs =
     Date.now();
@@ -8741,7 +8766,6 @@ function showMatchingCandidates(
   switchDisplayView(
     STATE.MATCHING
   );
-  if (mode === "preview") startMonitor();
 
   if (push) {
 
@@ -8892,6 +8916,7 @@ function clearSearch() {
   }
 
   State.searchText = "";
+  notifyRecordToolbar();
 }
 
 /* =========================================================
@@ -9256,9 +9281,6 @@ async function init() {
     recordPopulation,
     isCurrentView,
     setCurrentView,
-    refreshMonitor,
-    stopMonitor,
-    MONITOR_INTERVAL_MS,
     syncMyRankSelection,
 
     // Diagnostics / Analysis
@@ -9343,6 +9365,9 @@ async function init() {
     getCurrentCycle,
     seedPhaseAdjustFromCopyHistory,
     initializePinkCycleState,
+    getManualPhaseInfo,
+    loadManualPhase,
+    changeManualPhase,
     normalizeCopyAreaHistory,
     loadCopyAreaHistory,
     appendCopyAreaHistory,
@@ -9365,6 +9390,7 @@ async function init() {
     calcMatchingScoreDetail,
     buildCandidateScore,
     buildMatchingCandidates,
+    evaluateWaveMatchingCandidates,
     buildScoreBreakdownLog,
     buildAllCandidateRow,
     saveCandidateEvent,

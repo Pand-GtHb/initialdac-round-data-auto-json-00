@@ -578,11 +578,12 @@ td.center { text-align:center; }
 }
 body.wave-active #summaryView, body.wave-active #detailView, body.wave-active #matchingView { display: none !important; }
 body.wave-active #viewer-filter-panel, body.wave-active #logBox, body.wave-active .main-btn-group,
-body.wave-active #searchRow, body.wave-active .sub-btn-group, body.wave-active .summary-mode-nav { display: none !important; }
+body.wave-active .sub-btn-group, body.wave-active .summary-mode-nav { display: none !important; }
+body.record-toolbar #searchRow { display: none !important; }
 body.wave-active > h2 { display: none; }
 body.wave-active { padding: 4px; }
-html[data-wave-theme="dark"] body.wave-active { background: #0a1322; color: #e7f2ff; }
-html[data-wave-theme="light"] body.wave-active { background: #f2f7fa; color: #173044; }
+html[data-wave-theme="dark"] body.wave-active { background: transparent; color: #e7f2ff; }
+html[data-wave-theme="light"] body.wave-active { background: transparent; color: #173044; }
 #wavePanel[hidden] { display: none; }
 #waveFrame { width: 100%; border: 0; }
 </style>
@@ -590,7 +591,28 @@ html[data-wave-theme="light"] body.wave-active { background: #f2f7fa; color: #17
 
 <body>
 
-<h2>DAC Data Viewer <small>VAJ</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
+<div id="searchRow">
+    <select id="myRankSelect" aria-label="自ランク">
+        <option value="R1">★1</option>
+        <option value="R2">★2</option>
+        <option value="R3">★3</option>
+        <option value="R4">★4</option>
+        <option value="R5">★5</option>
+        <option value="R6">★6</option>
+        <option value="R7">★7</option>
+        <option value="R8">★8</option>
+        <option value="P_A">PRIDE A</option>
+        <option value="P_B">PRIDE B</option>
+        <option value="P_C">PRIDE C</option>
+        <option value="P_D">PRIDE D</option>
+        <option value="P_E">PRIDE E</option>
+        <option value="P_F">PRIDE F</option>
+        <option value="P_G">PRIDE G</option>
+    </select>
+    <input id="searchInput" type="text" placeholder="プレイヤー名検索..." aria-label="プレイヤー名検索" />
+</div>
+
+<h2>DAC Data Viewer <small>VAK</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
 <p id="backgroundError" role="alert" hidden></p>
 
 <div id="viewer-filter-panel">
@@ -678,31 +700,6 @@ html[data-wave-theme="light"] body.wave-active { background: #f2f7fa; color: #17
   <button id="matchingBtn" class="btn-primary btn-matching"><span>⚔️ MATCHING</span><span id="matchingUpdateStatus" class="matching-update-status" role="status" aria-live="polite" hidden><span class="matching-new-icon" aria-hidden="true">NEW</span>更新</span></button>
 </div>
 
-<div id="searchRow">
-
-    <select id="myRankSelect">
-        <option value="R1">★1</option>
-        <option value="R2">★2</option>
-        <option value="R3">★3</option>
-        <option value="R4">★4</option>
-        <option value="R5">★5</option>
-
-        <option value="R6">★6</option>
-        
-        <option value="R7">★7</option>
-        <option value="R8">★8</option>
-        <option value="P_A">PRIDE A</option>
-        <option value="P_B">PRIDE B</option>
-        <option value="P_C">PRIDE C</option>
-        <option value="P_D">PRIDE D</option>
-        <option value="P_E">PRIDE E</option>
-        <option value="P_F">PRIDE F</option>
-        <option value="P_G">PRIDE G</option>
-    </select>
-
-    <input id="searchInput" type="text" placeholder="プレイヤー名検索..." />
-</div>
-
 <div id="summaryView">
   <div id="summaryHeader">
       <span id="summaryHeaderText"></span>
@@ -719,7 +716,7 @@ html[data-wave-theme="light"] body.wave-active { background: #f2f7fa; color: #17
   <div id="matchingArea" class="mt10"></div>
 </div>
 <section id="wavePanel" hidden>
-  <span id="waveBridgeStatus" role="status" aria-live="polite">MONITORの開始を待っています。</span>
+  <span id="waveBridgeStatus" role="status" aria-live="polite">WAVINGの開始を待っています。</span>
   <iframe id="waveFrame" title="MATCHING WAVE" loading="lazy"></iframe>
 </section>
 
@@ -739,10 +736,10 @@ html[data-wave-theme="light"] body.wave-active { background: #f2f7fa; color: #17
 <script src="0300_persistence.js?cb=27"></script>
 <script src="0400_data.js?cb=23"></script>
 <script src="0500_matching.js?cb=44"></script>
-<script src="0600_ui.js?cb=53"></script>
-<script src="0700_app.js?cb=79"></script>
-<script src="0800_main.js?cb=39"></script>
-<script src="0900_matching_wave.js?cb=6"></script>
+<script src="0600_ui.js?cb=57"></script>
+<script src="0700_app.js?cb=82"></script>
+<script src="0800_main.js?cb=40"></script>
+<script src="0900_matching_wave.js?cb=20"></script>
 <script src="record-poc/storage.js?v=118"></script>
 <script src="record-poc/backgrounds.js?v=3"></script>
 <script>

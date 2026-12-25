@@ -191,6 +191,7 @@ test("Viewer and MW subtabs share the Viewer frame and restore the selected mode
   const navigation = { dataset: {}, children: [], replaceChildren(...buttons) { this.children = buttons; } };
   const elements = {
     viewer: { hidden: true },
+    viewerToolbar: { hidden: true },
     entry: { hidden: false, querySelectorAll: () => [] },
     subtabs: navigation,
     viewerFrame: { hasAttribute: () => true }
@@ -209,10 +210,12 @@ test("Viewer and MW subtabs share the Viewer frame and restore the selected mode
   });
   vm.runInContext(source.slice(start, end), context);
   context.showTab("viewer");
+  assert.equal(elements.viewerToolbar.hidden, false);
   assert.equal(navigation.children[0]["aria-pressed"], "true");
   navigation.children[1].onclick();
   assert.equal(navigation.children[1]["aria-pressed"], "true");
   context.showTab("entry");
+  assert.equal(elements.viewerToolbar.hidden, true);
   context.showTab("viewer");
   assert.equal(navigation.children[1]["aria-pressed"], "true");
   assert.equal(elements.viewer.hidden, false);
@@ -570,7 +573,7 @@ test("editing rejects formal, missing or invalid records without altering existi
   const original = structuredClone(records);
   assert.throws(() => M.editAppRecord(records, official.id, { win: "0" }, "now"), /正式記録/);
   assert.throws(() => M.editAppRecord(records, "missing", {}, "now"), /見つかりません/);
-  assert.throws(() => M.editAppRecord(records, local.id, { opponent: " " }, "now"), /名前・日付/);
+  assert.equal(M.editAppRecord(records, local.id, { opponent: " " }, "now")[0].values.opponent, " ");
   assert.throws(() => M.editAppRecord(records, local.id, { date: "2026-02-30" }, "now"), /日付/);
   assert.deepEqual(records, original);
 });
@@ -797,7 +800,7 @@ test("settings reject malformed lists and cyclic shop aliases", () => {
   M.validateSettings({ ...M.defaultSettings, shopAliases: { a: "b", b: "c" } });
 });
 
-test("same ID updates rather than appends, records require name and date regardless of legacy status", () => {
+test("same ID updates rather than appends, while formal records require name and date", () => {
   const r = record();
   const updated = structuredClone(r);
   updated.values.team = "今回の修正";
@@ -807,7 +810,8 @@ test("same ID updates rather than appends, records require name and date regardl
   M.validateRecord(pending);
   pending.status = "confirmed";
   M.validateRecord(pending);
-  assert.throws(() => M.validateRecord({ ...pending, values: { ...pending.values, opponent: "" } }));
+  M.validateRecord({ ...pending, values: { ...pending.values, opponent: "", date: "" } });
+  assert.throws(() => M.validateRecord({ ...pending, id: "excel-datano:1", values: { ...pending.values, opponent: "" } }));
 });
 
 test("backup preserves all fields and rejects duplicate IDs and invalid schema", () => {
@@ -1088,7 +1092,12 @@ test("temporary numbers increment per match date and card and survive restored c
   const counters = M.mergeTemporaryCounters([saved], first.counters, { "20261116-SHA-": 7 });
   assert.equal(M.nextTemporaryNo([], counters, values).temporaryNo, "20261116-SHA-008");
   assert.equal(M.nextTemporaryNo([], {}, { ...values, card: "TEAM-CARD" }).temporaryNo, "20261116-TEAM-CARD-001");
-  assert.throws(() => M.nextTemporaryNo([], {}, { ...values, card: "" }), /カード/);
+  const unknown = M.nextTemporaryNo([], {}, { ...values, card: "" });
+  assert.equal(unknown.temporaryNo, "20261116-不明-001");
+  assert.equal(M.nextTemporaryNo([], unknown.counters, { ...values, card: "  " }).temporaryNo, "20261116-不明-002");
+  assert.equal(M.nextTemporaryNo([], unknown.counters, { ...values, card: "不明" }).temporaryNo, "20261116-不明-002");
+  assert.equal(M.nextTemporaryNo([], unknown.counters, { ...values, date: "2026-11-17", card: "" }).temporaryNo, "20261117-不明-001");
+  assert.throws(() => M.nextTemporaryNo([], {}, { ...values, card: null }), /カード/);
   assert.throws(() => M.nextTemporaryNo([], {}, { ...values, date: "2026-02-30" }), /日付/);
   assert.throws(() => M.nextTemporaryNo([], { "20261116-SHA-": 999 }, values), /999/);
 });
@@ -1288,6 +1297,7 @@ test("battle entry shows latest saved notes as placeholders and highlights empty
   assert.equal(element("field-opponent").classList["needs-entry"], false);
   assert.equal(element("field-car").classList["needs-entry"], undefined);
   assert.equal(element("field-opponentCar").classList["needs-entry"], true);
+  assert.equal(element("field-course").classList["needs-entry"], true);
   assert.equal(element("opponentManufacturer").classList["needs-entry"], true);
   element("opponentManufacturer").value = "manufacturer:TOYOTA";
   context.renderHistory();
@@ -1298,6 +1308,129 @@ test("battle entry shows latest saved notes as placeholders and highlights empty
   context.renderHistory();
   assert.equal(element("field-opponentCar").classList["needs-entry"], false);
   assert.equal(element("field-nameNote").placeholder, "");
+});
+
+test("entry warning permits saving or editing with any missing fields", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf("  function confirmMissingEntry(values)");
+  const end = source.indexOf('  $("entryWarningEdit").onclick', start);
+  const highlighted = source.match(/  const highlightedFields = \[[\s\S]*?\];/);
+  assert.ok(start >= 0 && end > start && highlighted);
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, { textContent: "", hidden: false, disabled: false });
+    return elements.get(id);
+  };
+  const dialog = element("entryWarning");
+  dialog.addEventListener = (name, callback) => { dialog.onclose = callback; };
+  dialog.showModal = () => { dialog.open = true; };
+  const context = vm.createContext({ M, $: element, fieldTitles: {}, Promise });
+  vm.runInContext(highlighted[0] + "\n" + source.slice(start, end), context);
+  const values = { ...M.newDraft().values, date: "2026-12-25", opponent: "相手", card: "" };
+  let result = context.confirmMissingEntry(values);
+  assert.equal(element("entryWarningSave").disabled, false);
+  dialog.returnValue = "edit"; dialog.onclose();
+  assert.equal(await result, false);
+  values.card = "CARD";
+  result = context.confirmMissingEntry(values);
+  assert.equal(element("entryWarningSave").disabled, false);
+  assert.match(element("entryWarningMessage").textContent, /コース/);
+  dialog.returnValue = "save"; dialog.onclose();
+  assert.equal(await result, true);
+});
+
+test("incomplete records preserve unknown-card numbers and allocate after the date is edited", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf('  $("entryForm").onsubmit');
+  const end = source.indexOf('  $("undoEntry").onclick', start);
+  const editStart = source.indexOf('  $("recordEditorForm").onsubmit');
+  const editEnd = source.indexOf('  $("historyPrevious").onclick', editStart);
+  assert.ok(start >= 0 && end > start && editStart >= 0 && editEnd > editStart);
+  for (const missing of [["opponent"], ["date"], ["card"], ["date", "card", "opponent"]]) {
+    const draft = record({ date: "2026-12-25", card: "CARD" });
+    for (const key of missing) draft.values[key] = "";
+    const elements = new Map();
+    const element = id => {
+      if (!elements.has(id)) elements.set(id, { checked: false, textContent: "", getAttribute: () => "false" });
+      return elements.get(id);
+    };
+    let task, saved;
+    const context = vm.createContext({
+      M, C, $, structuredClone, Date,
+      state: { records: [], draft, settings: { ...structuredClone(M.defaultSettings), shopAliases: {} } },
+      checkboxes: ["choice", "night", "random"], confirmMissingEntry: async () => true,
+      run: fn => { task = fn(); }, persist: async next => { saved = structuredClone(next); },
+      newSessionDraft: () => M.newDraft(), clearDraftUndo() {}, renderDraft() {}, renderRecords() {},
+      renderHistory() {}, renderSummary() {}, editingRecordId: draft.id,
+      editorValues: () => ({ ...context.state.records[0].values, date: "2026-12-25" })
+    });
+    function $(id) { return element(id); }
+    vm.runInContext(source.slice(start, end) + source.slice(editStart, editEnd), context);
+    element("entryForm").onsubmit({ preventDefault() {} });
+    await task;
+    const savedRecord = saved.records[0];
+    assert.equal(savedRecord.values.opponent, draft.values.opponent);
+    const expected = `20261225-${missing.includes("card") ? "不明" : "CARD"}-001`;
+    assert.equal(savedRecord.temporaryNo, missing.includes("date") ? undefined : expected);
+    assert.equal(savedRecord.values.card, draft.values.card);
+    M.validateBackup({ schema: 1, records: saved.records, draft: saved.draft, settings: saved.settings });
+    const restored = M.mergeImportCsv([], M.toImportCsv(saved.records)).records;
+    assert.equal(restored.length, 1);
+    assert.equal(restored[0].temporaryNoPending, savedRecord.temporaryNoPending);
+    M.toExcelCsv(saved.records);
+    M.viewerSnapshot(saved.records, saved.draft.values, {}, Date.now());
+    element("recordEditor").close = () => {};
+    context.state.records = restored;
+    element("recordEditorForm").onsubmit({ preventDefault() {} });
+    await task;
+    assert.equal(saved.records[0].temporaryNo, expected);
+    assert.equal(saved.records[0].temporaryNoPending, undefined);
+    assert.equal(saved.records[0].id, draft.id);
+    if (missing.includes("card")) {
+      context.editingRecordId = draft.id;
+      context.editorValues = () => ({ ...context.state.records[0].values, card: "CARD" });
+      element("recordEditorForm").onsubmit({ preventDefault() {} });
+      await task;
+      assert.equal(saved.records[0].values.card, "CARD");
+      assert.equal(saved.records[0].temporaryNo, expected);
+    }
+  }
+});
+
+test("record editor groups vehicle and shop choices without losing manual or historical values", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf("  function groupedEditorPicker(");
+  const end = source.indexOf("  function openRecordEditor(", start);
+  assert.ok(start >= 0 && end > start);
+  const element = tag => ({
+    tagName: tag, children: [], open: false, textContent: "",
+    append(...children) { this.children.push(...children); }
+  });
+  const context = vm.createContext({
+    state: { settings: { shopsByArea: { "東京都": ["店舗A"], "大阪府": ["店舗B"] } } },
+    C: { vehicleGroups: () => [{ manufacturer: "TOYOTA", values: ["車A"] }] },
+    document: { createElement: element },
+    Option: function (text, value) { this.text = text; this.value = value; this.dataset = {}; }
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const makeInput = () => ({
+    options: [{ value: "", dataset: {} }, { value: "旧値", dataset: {} }, { value: "", dataset: { manual: "true" } }],
+    selectedIndex: 1,
+    get selectedOptions() { return [this.options[this.selectedIndex]]; },
+    get value() { return this.selectedOptions[0].value; },
+    set value(value) { this.selectedIndex = this.options.findIndex(option => option.value === value); },
+    add(option) { this.options.push(option); }
+  });
+  const input = makeInput(), manual = { hidden: true, value: "", focus() {} };
+  const shop = context.groupedEditorPicker("battleShop", input, manual, [["旧値", "旧値"]]);
+  assert.deepEqual(shop.children.slice(3).map(item => item.children[0].textContent), ["東京都", "大阪府", "エリア未分類"]);
+  shop.children[3].children[1].onclick();
+  assert.equal(input.value, "店舗A");
+  shop.children[2].onclick();
+  assert.equal(input.selectedOptions[0].dataset.manual, "true");
+  assert.equal(manual.value, "店舗A");
+  const vehicle = context.groupedEditorPicker("opponentCar", makeInput(), { hidden: true, value: "", focus() {} }, [["旧値", "旧値"]]);
+  assert.deepEqual(vehicle.children.slice(3).map(item => item.children[0].textContent), ["TOYOTA", "メーカー未分類"]);
 });
 
 test("battle history indents the empty message but not the results table", () => {

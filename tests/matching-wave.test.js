@@ -21,11 +21,12 @@ function createBridge() {
   const state = {
     generatedAt: "2026/12/21 12:00:00", all: [player], scoringConfig: { phase: {} }, pinkTargets: {},
     phaseAdjust: { yellow: 7, pink: -5 },
-    recordCandidates: [], recordOverrideKeys: new Set(),
+    recordCandidates: [], recordOverrideKeys: new Set(), filtered: [player], myRankKey: "R6", searchText: "",
+    manualPhase: { yellow: { pending: 0, committed: 0 }, pink: { pending: 0, committed: 0 } },
     matchingScoredAll: [], matchingList: [], currentView: "matching", monitorTimer: 1,
     matchingContext: { mode: "preview", clickedAtMs: Date.now(), evaluationTimeMs: Date.now() }
   };
-  let sent = null, snapshot = null, tick, observe, starts = 0, theme = null;
+  let sent = null, snapshot = null, tick, observe, starts = 0, theme = null, now = Date.now();
   const graph = {
     waveRevision: 0,
     setWaveVisible() {},
@@ -40,23 +41,23 @@ function createBridge() {
     parseDateJST: value => value ? new Date(value.replaceAll("/", "-") + "+09:00") : null,
     getCandidateTimingLog: () => ({ phaseAnchorAtMs: 1797818400000, cycleSec: 340, phaseAnchorType: "pink-last-match" }),
     calcYellowCycle: () => 352, calcPinkCycle: () => 340,
+    getManualPhaseInfo: () => ({}),
     sendWaveCandidate(p) { sent = p; return true; },
-    showMatchingCandidates() {
+    evaluateWaveMatchingCandidates(now) {
       starts++;
-      state.monitorTimer = 1;
-      state.matchingScoredAll = [player];
-      state.matchingList = [player];
-      state.matchingContext = { mode: "preview", clickedAtMs: Date.now(), evaluationTimeMs: Date.now() };
+      return { matchingScoredAll: [player], matchingList: [player],
+        matchingContext: { mode: "preview", clickedAtMs: now, evaluationTimeMs: now } };
     }
   };
-  const window = { ViewerApp: app, ViewerMatching: { getCandidateSelectionScore: p => p.score } };
+  const window = { ViewerApp: app, ViewerMatching: { getCandidateSelectionScore: p => p.score },
+    ViewerUtils: { normalize: text => String(text).normalize("NFKC").trim().toLowerCase() } };
   const document = {
     hidden: false, documentElement: { dataset: {} }, body: { classList: { toggle() {} } },
     getElementById: element,
     addEventListener(type, fn) { listeners[type] = fn; }
   };
   const context = {
-    window, document, console, Date, Map, Set,
+    window, document, console, Date: class extends Date { static now() { return now; } }, Map, Set,
     setInterval(fn) { tick = fn; },
     IntersectionObserver: class { constructor(fn) { observe = fn; } observe() {} },
     ResizeObserver: class { observe() {} disconnect() {} }
@@ -64,22 +65,116 @@ function createBridge() {
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "..", "0900_matching_wave.js"), "utf8"), context);
   window.setMatchingWaveDisplay("wave");
   observe([{ isIntersecting: true }]);
-  state.matchingScoredAll = [player];
-  state.matchingList = [player];
-  state.matchingContext = { mode: "preview", clickedAtMs: Date.now(), evaluationTimeMs: Date.now() };
-  tick();
-  return { state, player, window, listeners, element, tick, snapshot: () => snapshot, sent: () => sent,
-    starts: () => starts, theme: () => theme };
+  window.matchingWaveStart();
+  return { state, player, app, window, listeners, element, tick, snapshot: () => snapshot, sent: () => sent,
+    starts: () => starts, theme: () => theme, advance: ms => { now += ms; } };
 }
 
-test("WAVING starts a stopped MONITOR, reuses an active one and rejects unavailable data", () => {
+test("MW status shows generation and displayed times with formatted counts", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const start = html.indexOf("function showStatus() {");
+  const end = html.indexOf("function setRunning(", start);
+  assert.ok(start >= 0 && end > start);
+  const status = { classList: { add() {} }, replaceChildren(...children) { this.children = children; } };
+  const document = { createElement: () => ({
+    textContent: "", children: [], append(...children) { this.children.push(...children); }
+  }) };
+  const generated = Date.parse("2026-12-25T09:16:03+09:00") / 1000;
+  const context = vm.createContext({
+    state: { generated, records: Array(23), total: 3442 }, current: generated + 16 * 60,
+    dateFormat: new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", year: "2-digit", month: "2-digit", day: "2-digit", weekday: "short" }),
+    clockFormat: new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }),
+    $, document
+  });
+  function $() { return status; }
+  vm.runInContext(html.slice(start, end) + "\nshowStatus();", context);
+  assert.equal(status.children[0].textContent, "評価データ：");
+  assert.equal(status.children[1].textContent, "26年12月25日（金）");
+  assert.equal(status.children[2].children[0].textContent, "09:16:03");
+  assert.equal(status.children[2].children[1], "　対象 23件 / 全3,442件");
+  assert.equal(status.children[3].textContent, "表示データ：");
+  assert.equal(status.children[4].textContent, "");
+  assert.equal(status.children[5].children[0].textContent, "09:32:03");
+  assert.equal(status.children[5].children[1], "　データとの差 16分");
+  context.current = generated + 24 * 3600;
+  context.showStatus();
+  assert.equal(status.children[4].textContent, "26年12月26日（土）");
+});
+
+test("embedded MW leaves its canvas background transparent while standalone retains a background", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const start = html.indexOf("function draw() {");
+  const end = html.indexOf("  const visible=visibleEvents", start);
+  assert.ok(start >= 0 && end > start);
+  for (const viewerLinked of [true, false]) {
+    const fills = [];
+    const context = vm.createContext({
+      document: { documentElement: { dataset: { theme: "dark" } } },
+      ctx: { clearRect() {}, fillRect: (...args) => fills.push(args) },
+      canvas: { width: 1440, height: 700 }, viewerLinked,
+      $: () => ({}), clockFormat: { format: () => "" }, current: 0, running: false, state: null,
+      text() {}
+    });
+    vm.runInContext(html.slice(start, end) + "}\ndraw();", context);
+    assert.equal(fills.length, viewerLinked ? 0 : 1);
+  }
+});
+
+test("MW phase buttons adjust tenths and preserve separate automatic and committed values", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const start = html.indexOf("  let phaseInfo=null;");
+  const end = html.indexOf("  window.waveEvaluationFailed=", start);
+  assert.ok(start >= 0 && end > start);
+  const elements = {};
+  const element = id => elements[id] ||= {
+    textContent: "", disabled: false,
+    addEventListener(type, handler) { this[type] = handler; }
+  };
+  const values = {
+    yellow: { automatic: 345, committed: 2, learned: 347, pending: 0.03, applied: 347.03, maxShift: 45 },
+    pink: { automatic: 340, committed: 0, learned: 340, pending: 0, applied: 340, maxShift: 45 }
+  };
+  const window = { parent: {
+    matchingWaveChangePhase(color, value, commit) {
+      if (commit) { values[color].committed += values[color].pending; values[color].pending = 0; }
+      else values[color].pending = value;
+      values[color].learned = values[color].automatic + values[color].committed;
+      values[color].applied = values[color].learned + values[color].pending;
+      return values;
+    },
+    matchingWavePhaseInfo: () => values
+  } };
+  vm.runInNewContext(html.slice(start, end), { window, $: element });
+  window.setWavePhaseInfo(values);
+  element("phase-yellow-up").click();
+  assert.equal(values.yellow.pending, 0.13);
+  assert.match(element("phase-yellow-info").textContent, /自動学習 345\.0秒/);
+  element("phase-yellow-commit").click();
+  assert.equal(values.yellow.pending, 0);
+  assert.equal(values.yellow.committed, 2.13);
+  assert.equal(values.pink.applied, 340);
+  values.yellow.committed = 45;
+  window.setWavePhaseInfo(values);
+  assert.equal(element("phase-yellow-up").disabled, true);
+});
+
+test("MW runs independently of Viewer navigation and STOP prevents further evaluation", () => {
   const bridge = createBridge();
-  bridge.state.monitorTimer = null;
-  bridge.window.matchingWaveStart();
   assert.equal(bridge.starts(), 1);
   assert.equal(bridge.snapshot().scores.byScore[0].name, "相手");
-  bridge.window.matchingWaveStart();
+  bridge.window.setMatchingWaveDisplay("viewer");
+  bridge.advance(9999);
+  bridge.tick();
   assert.equal(bridge.starts(), 1);
+  bridge.advance(1);
+  bridge.tick();
+  assert.equal(bridge.starts(), 2);
+  bridge.window.setMatchingWaveDisplay("wave");
+  assert.equal(bridge.snapshot().dataset.records[0].wavePhase.cycleSec, 340);
+  bridge.window.matchingWaveStop();
+  bridge.state.phaseAdjust.pink = 4;
+  bridge.tick();
+  assert.equal(bridge.starts(), 2);
   bridge.state.scoringConfig = null;
   assert.throws(() => bridge.window.matchingWaveStart(), /読み込みを待っています/);
 });
@@ -93,23 +188,14 @@ test("MW theme follows the Recorder and rejects unsupported values", () => {
   assert.throws(() => bridge.window.setMatchingWaveTheme("other"), /テーマが不正/);
 });
 
-test("MWの連携成功表示は隠し、停止や読み込み待ちは表示する", () => {
+test("MWの評価エラーは停止して表示する", () => {
   const bridge = createBridge();
   const status = bridge.element("waveBridgeStatus");
   assert.equal(status.hidden, true);
-  bridge.state.monitorTimer = null;
-  bridge.tick();
-  assert.equal(status.hidden, false);
-  assert.match(status.textContent, /MONITORが停止中/);
   bridge.state.scoringConfig = null;
   bridge.tick();
   assert.equal(status.hidden, false);
   assert.match(status.textContent, /読み込みを待っています/);
-  bridge.state.scoringConfig = { phase: {} };
-  bridge.state.generatedAt = "invalid";
-  bridge.tick();
-  assert.equal(status.hidden, false);
-  assert.match(status.textContent, /連携エラー/);
 });
 
 test("WAVE候補は元のViewer候補を送信し、更新後の古い吹き出しは拒否する", () => {
@@ -117,44 +203,154 @@ test("WAVE候補は元のViewer候補を送信し、更新後の古い吹き出�
   const score = bridge.snapshot().scores.byScore[0];
   assert.equal(score.area, "東京都");
   assert.equal(score.pink, true);
-  assert.equal(bridge.snapshot().dataset, null);
+  assert.ok(bridge.snapshot().dataset);
   bridge.window.matchingWaveSelect(score.token);
   assert.equal(bridge.sent(), bridge.player);
-  bridge.state.matchingContext = { ...bridge.state.matchingContext };
+  bridge.state.phaseAdjust.pink++;
   assert.throws(() => bridge.window.matchingWaveSelect(score.token), /候補が更新された/);
 });
 
-test("学習済み周期やPinkの基点をViewerから読み取り、変更後は再評価を待つ", () => {
+test("学習済み周期やPinkの基点をViewerから読み取り、変更後は独立して再評価する", () => {
   const bridge = createBridge();
   bridge.state.phaseAdjust.pink = 3;
   bridge.tick();
   const updated = bridge.snapshot();
   assert.equal(updated.dataset.records[0].wavePhase.cycleSec, 340);
   assert.equal(updated.dataset.records[0].wavePhase.anchorType, "pink-last-match");
-  assert.equal(updated.scores, null);
+  assert.ok(updated.scores);
 });
 
-test("Pink対象が変わると同じ評価中でも波を更新して次の評価を待つ", () => {
+test("Pink対象が変わると波と評価を更新する", () => {
   const bridge = createBridge();
   assert.ok(bridge.snapshot().scores);
   bridge.state.pinkTargets.player = { lastMatch: 123 };
   bridge.tick();
   assert.ok(bridge.snapshot().dataset);
-  assert.equal(bridge.snapshot().scores, null);
+  assert.ok(bridge.snapshot().scores);
 });
 
-test("設定変更とMONITOR停止後は候補を送信しない", () => {
+test("設定変更とMW停止後は古い候補を送信しない", () => {
   const bridge = createBridge();
   const score = bridge.snapshot().scores.predicted[0];
   bridge.listeners.change({ target: {} });
   assert.throws(() => bridge.window.matchingWaveSelect(score.token), /候補が更新された/);
-  bridge.state.matchingScoredAll = [bridge.player];
-  bridge.state.matchingContext = { ...bridge.state.matchingContext };
   bridge.tick();
   const next = bridge.snapshot().scores.predicted[0];
-  bridge.state.monitorTimer = null;
-  assert.throws(() => bridge.window.matchingWaveSelect(next.token), /MONITORが停止/);
+  bridge.window.matchingWaveStop();
+  assert.throws(() => bridge.window.matchingWaveSelect(next.token), /停止/);
   assert.equal(bridge.sent(), null);
+});
+
+test("検索はViewerと検索語を共有し、候補外も波側で照合する", () => {
+  const bridge = createBridge();
+  const outside = { ...bridge.player, name: "候補外", shopname: "別店" };
+  bridge.state.all = [bridge.player, outside];
+  bridge.state.searchText = "候補外";
+  bridge.tick();
+  assert.equal(bridge.snapshot().scores.search[0].sourceIndex, 1);
+  assert.equal(bridge.snapshot().scores.byScore.some(player => player.name === "候補外"), false);
+  bridge.state.all = [bridge.player, outside, { ...outside }];
+  bridge.tick();
+  const duplicate = bridge.snapshot().scores.search[0];
+  assert.equal(duplicate.unique, false);
+  assert.throws(() => bridge.window.matchingWaveSelect(duplicate.token), /候補が更新された/);
+  bridge.state.searchText = "一致しない";
+  bridge.tick();
+  assert.equal(bridge.snapshot().scores.search.length, 0);
+});
+
+test("検索語だけの変更では波データを再生成しない", () => {
+  const bridge = createBridge();
+  assert.ok(bridge.snapshot().dataset);
+  bridge.state.searchText = "相手";
+  bridge.tick();
+  assert.equal(bridge.snapshot().dataset, null);
+  assert.equal(bridge.snapshot().scores.search.length, 1);
+  bridge.advance(10000);
+  bridge.tick();
+  assert.ok(bridge.snapshot().dataset);
+});
+
+test("検索結果に10人外を含む評価済みスコアを渡し、未評価や照合不能は不明にする", () => {
+  const bridge = createBridge();
+  const top = Array.from({ length: 10 }, (_, i) => ({ ...bridge.player, name: `候補${i}`, score: 20 - i }));
+  const outside = { ...bridge.player, name: "検索対象", score: 0.123456 };
+  const zero = { ...bridge.player, name: "検索ゼロ", score: 0 };
+  const missing = { ...bridge.player, name: "検索未評価" };
+  const ambiguous = { ...bridge.player, name: "検索重複" };
+  const duplicateScore = { ...bridge.player, name: "検索評価重複", score: 4 };
+  bridge.state.all = [...top, outside, zero, missing, ambiguous, { ...ambiguous }, duplicateScore];
+  bridge.state.searchText = "検索";
+  bridge.app.evaluateWaveMatchingCandidates = now => ({
+    matchingScoredAll: [...top, { ...outside }, zero, ambiguous, duplicateScore, { ...duplicateScore }],
+    matchingList: [], matchingContext: { clickedAtMs: now, evaluationTimeMs: now }
+  });
+  bridge.tick();
+  const result = bridge.snapshot().scores;
+  assert.equal(result.byScore.some(player => player.name === outside.name), false);
+  const values = Array.from(result.search, player => [player.name, player.value]);
+  assert.deepEqual(values, [
+    ["検索対象", 0.123456], ["検索ゼロ", 0], ["検索未評価", null],
+    ["検索重複", null], ["検索重複", null], ["検索評価重複", null]
+  ]);
+});
+
+test("検索吹き出しは波の範囲内のみ表示し、複数周期を重複表示しない", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const source = html.slice(html.indexOf("function showSearchResults("), html.indexOf("function showScoreboard("));
+  const board = { hidden: true, clientWidth: 400, children: [], replaceChildren(...items) { this.children = items; } };
+  let fits = 0;
+  const context = {
+    $: () => board, Date: { now: () => 100000 }, searchCardsSignature: "", searchShopWidth: -1,
+    viewerScores: { generatedAt: "g", evaluatedAt: 100000,
+      search: [{ token: "1", sourceIndex: 2 }, { token: "2", sourceIndex: 3 }] },
+    state: { generatedText: "g" }, current: 100, createScoreCard: score => score, fitScoreNames() {}, fitScoreShops() { fits++; }
+  };
+  vm.runInNewContext(source, context);
+  const marker = (sourceIndex, time = 100) => ({ group: { time }, event: { record: { sourceIndex } } });
+  const nearest = marker(2, 101);
+  const matches = context.showSearchResults([marker(2, 110), nearest, marker(4)], new Set());
+  assert.deepEqual(board.children.map(item => item.token), ["1"]);
+  assert.equal(board.hidden, false);
+  assert.equal(matches[0].item, nearest);
+  context.showSearchResults([marker(2)], new Set());
+  assert.equal(fits, 1);
+  board.clientWidth = 300;
+  context.showSearchResults([marker(2)], new Set());
+  assert.equal(fits, 2);
+  context.viewerScores.evaluatedAt = 74999;
+  context.showSearchResults([marker(2)], new Set());
+  assert.equal(board.hidden, true);
+});
+
+test("検索候補が10人に含まれなくても対応する円へ線を表示し、範囲外なら消す", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const source = html.slice(html.indexOf("function showScoreboard("), html.indexOf("function draw()"));
+  const node = () => ({
+    attrs: {}, children: [], setAttribute(key, value) { this.attrs[key] = value; },
+    append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children = items; }
+  });
+  const scoreboard = { ...node(), hidden: false };
+  const search = { children: [{ getBoundingClientRect: () => ({ left: 30, bottom: 60, width: 100 }) }] };
+  const connectors = node();
+  const chart = { scrollLeft: 0, clientWidth: 500, getBoundingClientRect: () => ({ left: 10, top: 20 }) };
+  const elements = { scoreboard, "search-results": search, "score-connectors": connectors, "score-chart": chart };
+  const context = {
+    $: id => elements[id], viewerLinked: true, scoreCardsSignature: "", scoreShopWidth: -1,
+    selectionMode: "byScore", canvas: { width: 1000, height: 500,
+      getBoundingClientRect: () => ({ left: 10, top: 100, width: 500, height: 250 }) },
+    document: { createElementNS: () => node() }, fitScoreShops() {},
+    chooseConnectorAnchors: () => []
+  };
+  vm.runInNewContext(source, context);
+  context.showScoreboard([], [{ score: { sourceIndex: 2 }, item: { x: 400, y: 200 } }], new Set());
+  assert.equal(scoreboard.hidden, true);
+  assert.equal(connectors.children.length, 1);
+  assert.deepEqual(connectors.children[0].attrs,
+    { x1: 70, y1: 40, x2: 200, y2: 180, stroke: "#278248", "stroke-width": "2.5" });
+  context.showScoreboard([], [], new Set());
+  assert.equal(connectors.children.length, 0);
 });
 
 test("波の予測はYellowとPinkそれぞれの基点・学習周期を使い、Phase不明は予測しない", () => {
@@ -187,8 +383,8 @@ test("波の予測はYellowとPinkそれぞれの基点・学習周期を使い�
   assert.equal(event("不明"), undefined);
   assert.equal(event("記録のみ").time, context.parseJst("2026/12/21 12:07:00"));
   assert.equal(event("記録のみ").cycle, 1);
-  assert.equal(data.excluded.phase, 1);
-  assert.equal(data.excluded.old, 1);
+  assert.equal(data.records.length, 4);
+  assert.equal(data.records.find(record => record.name === "不明").phase, null);
   assert.equal(data.identityCounts.get(JSON.stringify(["Yellow", "店"])), 2);
 });
 
@@ -218,6 +414,64 @@ test("波の候補照合は最も近い円を選び、同距離・重複・期�
   assert.equal(context.getScoreMarkers(markers).length, 0);
 });
 
+test("名前と店舗の前後の空白や全半角を揃えて照合し、同一キーの重複は区別不能にする", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const prepare = html.slice(html.indexOf("function identity("), html.indexOf("function projection("));
+  const match = html.slice(html.indexOf("function getScoreMarkers("), html.indexOf("function fitScoreNames("));
+  const context = {
+    RUBY_ID: "ruby", BANDS: [[1, 99]], MAX_AGE: 7200, viewerLinked: true,
+    WINDOW: 30, HORIZON: 360, Date: class extends Date { static now() { return 100000; } }, Number, Math, Map, Array, String,
+    current: 100, selectionMode: "byScore"
+  };
+  vm.runInNewContext(prepare + match, context);
+  const row = { name: "　相手０ ", shopname: " 店舗　", onlineBattleRankId: "ruby", starCnt: 6,
+    updateDate: "2026/12/21 11:59:00" };
+  const key = JSON.stringify(["相手0", "店舗"]);
+  const score = { identity: key, unique: true };
+  context.viewerScores = { generatedAt: "2026/12/21 12:00:00", evaluatedAt: 100000,
+    byScore: [score], search: [score] };
+  context.state = context.prepare({ generatedAt: context.viewerScores.generatedAt, records: [row] });
+  const marker = { event: { record: context.state.records[0] }, group: { time: 100 } };
+  assert.equal(marker.event.record.identity, key);
+  assert.equal(context.getScoreMarkers([marker])[0].item, marker);
+  assert.equal(context.getSearchHighlights([{ score, item: marker }]).has(key), true);
+  context.state = context.prepare({ generatedAt: context.viewerScores.generatedAt,
+    records: [row, { ...row, name: "相手0", shopname: "店舗", updateDate: "2026/12/21 09:00:00" }] });
+  assert.equal(context.state.identityCounts.get(key), 2);
+  assert.equal(context.getScoreMarkers([marker])[0].item, null);
+  assert.equal(context.getSearchHighlights([{ score, item: marker }]).has(key), false);
+  assert.equal(context.identity({ name: "　", shopname: "店舗" }), null);
+});
+
+test("検索対象が表示中の10人に入ると強調し、10人外に戻ると検索欄に戻す", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const helper = html.slice(html.indexOf("function getSearchHighlights("), html.indexOf("function fitScoreNames("));
+  const render = html.slice(html.indexOf("function showSearchResults("), html.indexOf("function showScoreboard("));
+  const board = { clientWidth: 400, children: [], replaceChildren(...items) { this.children = items; } };
+  const search = { token: "s", identity: "player", unique: true, sourceIndex: 0 };
+  const score = { identity: "player", unique: true };
+  const marker = { group: { time: 100 }, event: { record: { sourceIndex: 0 } } };
+  const context = {
+    $: () => board, Date: { now: () => 100000 }, searchCardsSignature: "", searchShopWidth: -1,
+    viewerScores: { generatedAt: "g", evaluatedAt: 100000, search: [search] },
+    state: { generatedText: "g", identityCounts: new Map([["player", 1]]) }, current: 100,
+    createScoreCard: value => value, fitScoreNames() {}, fitScoreShops() {}
+  };
+  vm.runInNewContext(helper + render, context);
+  let highlights = context.getSearchHighlights([]);
+  assert.equal(context.showSearchResults([marker], highlights).length, 1);
+  highlights = context.getSearchHighlights([{ score, item: null }]);
+  assert.equal(highlights.has("player"), true);
+  assert.equal(context.showSearchResults([marker], highlights).length, 0);
+  assert.equal(board.hidden, true);
+  highlights = context.getSearchHighlights([]);
+  assert.equal(context.showSearchResults([marker], highlights).length, 1);
+  context.state.identityCounts.set("player", 2);
+  highlights = context.getSearchHighlights([{ score, item: marker }]);
+  assert.equal(highlights.size, 0);
+  assert.equal(context.showSearchResults([marker], highlights).length, 1);
+});
+
 test("店舗名は画面幅に合わせて中央を省略し、幅が戻れば全名を表示する", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
   const source = html.slice(html.indexOf("function fitScoreShops("), html.indexOf("function connectorsIntersect("));
@@ -237,9 +491,24 @@ test("店舗名は画面幅に合わせて中央を省略し、幅が戻れば�
   assert.deepEqual(shops.map(shop => shop.textContent), shops.map(shop => shop.title));
 });
 
+test("名前は表示幅に収まるよう縮小し、幅が戻れば元の大きさに戻す", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const source = html.slice(html.indexOf("function fitScoreNames("), html.indexOf("function fitScoreShops("));
+  const name = { textContent: "全角六文字名前", clientWidth: 60, style: { fontSize: "" } };
+  const ctx = { save() {}, restore() {}, measureText: () => ({ width: 120 }) };
+  const context = { ctx, window: { getComputedStyle: () => ({ font: "bold 20px sans-serif", fontSize: "20px" }) } };
+  vm.runInNewContext(source, context);
+  const board = { querySelectorAll: () => [name] };
+  context.fitScoreNames(board);
+  assert.equal(name.style.fontSize, "9.8px");
+  name.clientWidth = 140;
+  context.fitScoreNames(board);
+  assert.equal(name.style.fontSize, "");
+});
+
 test("吹き出しは再描画後も選択でき、引き出し線を維持する", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
-  const source = html.slice(html.indexOf("function showScoreboard("), html.indexOf("function draw()"));
+  const source = html.slice(html.indexOf("function createScoreCard("), html.indexOf("function draw()"));
   function node() {
     return {
       style: {}, children: [], attrs: {}, hidden: false,
@@ -252,7 +521,7 @@ test("吹き出しは再描画後も選択でき、引き出し線を維持す�
   }
   const board = node(), svg = node(), chart = node(), canvas = node();
   chart.clientWidth = 850; chart.scrollWidth = 850; chart.scrollLeft = 0; canvas.width = 1440; canvas.height = 700;
-  const elements = { scoreboard: board, "score-connectors": svg, "score-chart": chart, "viewer-status": node() };
+  const elements = { scoreboard: board, "search-results": node(), "score-connectors": svg, "score-chart": chart, "viewer-status": node() };
   let selected = null;
   const context = {
     $: id => elements[id], document: { createElement: node, createElementNS: node },
@@ -260,16 +529,27 @@ test("吹き出しは再描画後も選択でき、引き出し線を維持す�
     viewerLinked: true, selectionMode: "byScore", scoreCardsSignature: "", scoreShopWidth: -1, running: true, active: true,
     canvas, rankIndex: () => 0, RANKS: ["R1"], shortenShop: value => value,
     chooseConnectorAnchors: lines => lines.map(line => ({ x: line.left + 10, y: line.bottom })),
-    fitScoreShops() {}
+    fitScoreNames() {}, fitScoreShops() {}
   };
   vm.runInNewContext(source, context);
-  const markers = [{ score: { token: "1", rank: 1, name: "相手", shop: "店舗", value: 1 },
+  const markers = [{ score: { token: "1", identity: "player", rank: 1, name: "相手", shop: "店舗", value: 1, unique: true },
     item: { x: 100, y: 200 } }];
-  context.showScoreboard(markers);
+  context.showScoreboard(markers, [], new Set());
   const card = board.children[0];
-  context.showScoreboard(markers);
+  context.showScoreboard(markers, [], new Set());
   assert.equal(board.children[0], card);
   assert.equal(svg.children.length, 2);
   card.click();
   assert.equal(selected, "1");
+  context.showScoreboard(markers, [], new Set(["player"]));
+  assert.match(board.children[0].className, /search-match/);
+  assert.equal(svg.children.length, 2);
+  board.children[0].click();
+  assert.equal(selected, "1");
+  context.showScoreboard(markers, [], new Set());
+  assert.doesNotMatch(board.children[0].className, /search-match/);
+  const search = context.createScoreCard({ ...markers[0].score, value: 0.123456 }, markers[0].item, true);
+  assert.equal(search.children[1].textContent, "スコア 0.1235");
+  const missing = context.createScoreCard({ ...markers[0].score, value: null }, markers[0].item, true);
+  assert.equal(missing.children[1].textContent, "スコア不明");
 });

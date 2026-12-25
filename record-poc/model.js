@@ -358,6 +358,7 @@
   }
   function matchDateTime(record, aliases = {}) {
     validateOpponentTime(record);
+    if (!record.values.date) return "";
     const date = normalizeCsvDate(record.values.date, "対戦");
     return hasCurrentOpponentTime(record, aliases) && record.opponentConfirmedAt.slice(0, 10) === date
       ? `${date} ${record.opponentConfirmedAt.slice(11, 19)}` : date;
@@ -417,7 +418,7 @@
       const name = v.opponent.trim();
       const placeholder = record.id.startsWith("excel-datano:") &&
         name === `相手不明 (Data_No. ${record.id.slice("excel-datano:".length)})`;
-      if (!name || placeholder) continue;
+      if (!name || placeholder || !v.date) continue;
       const date = normalizeCsvDate(v.date, "対戦");
       const at = hasCurrentOpponentTime(record, aliases) && record.opponentConfirmedAt.slice(0, 10) === date
         ? Date.parse(record.opponentConfirmedAt) : Date.parse(`${date}T00:00:00+09:00`);
@@ -568,7 +569,14 @@
   }
   function validateRecord(record) {
     validateDraft(record);
-    if (!record.values.opponent.trim() || !record.values.date) throw new Error("名前・日付が必要です。");
+    if (record.temporaryNoPending !== undefined &&
+        (record.temporaryNoPending !== true || record.temporaryNo !== undefined || record.id.startsWith("excel-datano:"))) {
+      throw new Error("仮No.の採番待ち情報が不正です。");
+    }
+    if (record.id.startsWith("excel-datano:") && (!record.values.opponent.trim() || !record.values.date)) {
+      throw new Error("正式記録には名前・日付が必要です。");
+    }
+    if (record.values.date) normalizeCsvDate(record.values.date, "対戦");
     if (record.temporaryNo !== undefined) parseTemporaryNo(record.temporaryNo);
     if (record.excelHistory !== undefined) {
       const history = record.excelHistory;
@@ -624,8 +632,9 @@
   function nextTemporaryNo(records, counters, values) {
     temporaryNoIndex(records);
     const date = normalizeCsvDate(values.date, "対戦");
-    if (typeof values.card !== "string" || !values.card.trim()) throw new Error("仮No.を付けるためカードを選択してください。");
-    const prefix = `${date.replace(/-/g, "")}-${values.card}-`;
+    if (typeof values.card !== "string") throw new Error("カードの形式が不正です。");
+    const card = values.card.trim() ? values.card : "不明";
+    const prefix = `${date.replace(/-/g, "")}-${card}-`;
     const next = mergeTemporaryCounters(records, counters);
     const sequence = (next[prefix] || 0) + 1;
     if (sequence > 999) throw new Error("この日付・カードの仮No.は999件に達しました。");
@@ -795,7 +804,6 @@
     }
     const edited = { ...original, values: nextValues, updatedAt };
     validateRecord(edited);
-    normalizeCsvDate(edited.values.date, "対戦");
     const result = records.slice();
     result[index] = edited;
     return result;
@@ -915,16 +923,17 @@
   const importCsvHeader = ["format_version", "record_id", "status", ...fields.map(([key]) => key)];
   const temporaryNoColumn = "temporary_no";
   const opponentTimeColumn = "opponent_confirmed_at";
+  const temporaryNoPendingColumn = "temporary_no_pending";
   function mergeImportCsv(records, text) {
     const rows = parseCsv(text);
     if (!rows.length) throw new Error("CSVにヘッダー行がありません。");
     const header = rows[0];
     if (new Set(header).size !== header.length ||
         importCsvHeader.some(key => !header.includes(key)) ||
-        header.some(key => ![...importCsvHeader, temporaryNoColumn, opponentTimeColumn].includes(key))) {
+        header.some(key => ![...importCsvHeader, temporaryNoColumn, opponentTimeColumn, temporaryNoPendingColumn].includes(key))) {
       throw new Error("集計後CSV v1のヘッダーが不正です。指定テンプレートを使用してください。");
     }
-    const indexes = Object.fromEntries([...importCsvHeader, temporaryNoColumn, opponentTimeColumn].map(key => [key, header.indexOf(key)]));
+    const indexes = Object.fromEntries([...importCsvHeader, temporaryNoColumn, opponentTimeColumn, temporaryNoPendingColumn].map(key => [key, header.indexOf(key)]));
     const result = [...records];
     const byId = new Map(result.map((record, index) => [record.id, index]));
     const byTemporaryNo = temporaryNoIndex(result);
@@ -950,7 +959,7 @@
         }
       }
       for (const key of Object.keys(values)) values[key] = decodeImportCsvValue(values[key]);
-      values.date = normalizeCsvDate(values.date, rowNumber);
+      if (values.date) values.date = normalizeCsvDate(values.date, rowNumber);
       if (!values.normalizedName) values.normalizedName = normalizeName(values.opponent);
       const now = new Date().toISOString();
       const record = { id, status, values, createdAt: now, updatedAt: now };
@@ -961,6 +970,11 @@
       if (indexes[temporaryNoColumn] >= 0) {
         const temporaryNo = decodeImportCsvValue(cells[indexes[temporaryNoColumn]]);
         if (temporaryNo) record.temporaryNo = temporaryNo;
+      }
+      if (indexes[temporaryNoPendingColumn] >= 0) {
+        const pending = decodeImportCsvValue(cells[indexes[temporaryNoPendingColumn]]);
+        if (pending && pending !== "1") throw new Error(`${rowNumber}行目：仮No.採番待ちの値が不正です。`);
+        if (pending) record.temporaryNoPending = true;
       }
       validateRecord(record);
       if (record.temporaryNo && seenTemporaryNos.has(record.temporaryNo)) {
@@ -1029,6 +1043,11 @@
     }
     if (incoming.temporaryNo && !merged.temporaryNo) {
       merged.temporaryNo = incoming.temporaryNo;
+      delete merged.temporaryNoPending;
+      changed = true;
+    }
+    if (incoming.temporaryNoPending && !merged.temporaryNo && !merged.temporaryNoPending) {
+      merged.temporaryNoPending = true;
       changed = true;
     }
     if (incoming.opponentConfirmedAt && !merged.opponentConfirmedAt) {
@@ -1068,8 +1087,11 @@
   function toImportCsv(records) {
     temporaryNoIndex(records);
     for (const record of records) validateRecord(record);
-    const rows = [[...importCsvHeader, temporaryNoColumn, opponentTimeColumn], ...records.map(record => ["1", record.id, record.status,
-      ...fields.map(([key]) => normalizeImportValue(key, record.values[key])), record.temporaryNo || "", record.opponentConfirmedAt || ""])];
+    const includePending = records.some(record => record.temporaryNoPending);
+    const rows = [[...importCsvHeader, temporaryNoColumn, opponentTimeColumn, ...(includePending ? [temporaryNoPendingColumn] : [])],
+      ...records.map(record => ["1", record.id, record.status,
+        ...fields.map(([key]) => normalizeImportValue(key, record.values[key])), record.temporaryNo || "", record.opponentConfirmedAt || "",
+        ...(includePending ? [record.temporaryNoPending ? "1" : ""] : [])])];
     return "\ufeff" + rows.map(row => row.map(importCsvCell).join(",")).join("\r\n") + "\r\n";
   }
   function toExcelCsv(records) {

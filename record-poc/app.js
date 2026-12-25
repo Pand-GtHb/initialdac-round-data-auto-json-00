@@ -30,6 +30,7 @@
   const viewerOrigin = new URL(viewerUrl).origin;
   const viewerChannel = "dac-record-viewer-v1";
   let viewerReady = false, viewerDayTimer = null, viewerSyncTimer = null, viewerLoadTimer = null, viewerSyncId = 0;
+  let viewerToolbarTimer = null, viewerToolbarReady = false, viewerToolbarSeq = 0, viewerToolbarToken = "";
   let viewerCard = null;
   let viewerConfirmation = null;
   const selectedSections = Object.fromEntries(Object.entries(sectionTabs).map(([id, sections]) => [id, sections[0][0]]));
@@ -66,7 +67,7 @@
   const lists = { card: "cards", season: "seasons", course: "courses", car: "cars", opponentCar: "cars", team: "teams", teamShop: "teamShops", round: "rounds" };
   const dropdowns = ["season", "round", "card", "myRank", "opponentRank", "battleShop", "homeShop", "teamShop", "course", "car", "opponentCar", "behavior"];
   const highlightedFields = ["date", "card", "opponent", "opponentRank", "opponentStars",
-    "team", "opponentCar", "battleArea", "battleShop"];
+    "team", "course", "opponentCar", "battleArea", "battleShop"];
   const noTeam = "（チーム無所属）";
   const settingLabels = { seasons: "シーズン", rounds: "ラウンド", cards: "カード", courses: "コース", cars: "車種", teams: "チーム", teamShops: "チーム所属店舗" };
   function report(error) {
@@ -83,6 +84,7 @@
     failure = error;
     if (viewerReady) {
       viewerReady = false;
+      setViewerToolbarReady(false);
       clearTimeout(viewerDayTimer);
       clearTimeout(viewerSyncTimer);
       $("viewerStatus").textContent = "記録の保存に失敗したため、Viewerとの同期を停止しました。";
@@ -181,6 +183,43 @@
   function postViewer(message) {
     $("viewerFrame").contentWindow.postMessage({ channel: viewerChannel, ...message }, viewerOrigin);
   }
+  function setViewerToolbarReady(ready) {
+    viewerToolbarReady = ready;
+    for (const id of ["viewerRank", "viewerSearch", "viewerUnmatched"]) $(id).disabled = !ready;
+  }
+  function updateViewerToolbar(field, value) {
+    if (!viewerReady || !viewerToolbarReady) return;
+    postViewer({ type: "toolbar-set", field, value, seq: ++viewerToolbarSeq, token: viewerToolbarToken });
+  }
+  $("viewerSearch").addEventListener("input", event => updateViewerToolbar("search", event.target.value));
+  $("viewerRank").addEventListener("change", event => updateViewerToolbar("rank", event.target.value));
+  let viewerPress = null, suppressViewerClick = false;
+  function cancelViewerPress() {
+    if (viewerPress) clearTimeout(viewerPress.timer);
+    viewerPress = null;
+  }
+  function viewerUnmatched(menu) {
+    if (viewerReady && viewerToolbarReady) postViewer({ type: "toolbar-unmatched", menu, token: viewerToolbarToken });
+  }
+  $("viewerUnmatched").onclick = () => {
+    if (suppressViewerClick) { suppressViewerClick = false; return; }
+    viewerUnmatched(false);
+  };
+  $("viewerUnmatched").oncontextmenu = event => { event.preventDefault(); cancelViewerPress(); viewerUnmatched(true); };
+  $("viewerUnmatched").onpointerdown = event => {
+    if (event.pointerType !== "touch") return;
+    cancelViewerPress();
+    viewerPress = { x: event.clientX, y: event.clientY, timer: setTimeout(() => {
+      viewerPress = null;
+      suppressViewerClick = true;
+      setTimeout(() => { suppressViewerClick = false; }, 1000);
+      viewerUnmatched(true);
+    }, 550) };
+  };
+  $("viewerUnmatched").onpointermove = event => {
+    if (viewerPress && (Math.abs(event.clientX - viewerPress.x) > 8 || Math.abs(event.clientY - viewerPress.y) > 8)) cancelViewerPress();
+  };
+  $("viewerUnmatched").onpointerup = $("viewerUnmatched").onpointercancel = cancelViewerPress;
   async function confirmViewerDraft(id) {
     let timer;
     const ready = new Promise(resolve => {
@@ -224,6 +263,7 @@
       viewerSyncTimer = setTimeout(() => {
         $("viewerStatus").textContent = "Viewerから同期の応答がありません。ページを再読み込みしてください。";
         viewerReady = false;
+        setViewerToolbarReady(false);
         try { postViewer({ type: "clear" }); }
         catch (error) { report(new Error(`Viewerへの同期停止通知に失敗しました。（${error.message}）`)); }
       }, 10000);
@@ -231,6 +271,7 @@
     } catch (error) {
       $("viewerStatus").textContent = "Viewerへの同期に失敗しました。ページを再読み込みしてください。";
       viewerReady = false;
+      setViewerToolbarReady(false);
       try { postViewer({ type: "clear" }); }
       catch (clearError) { report(new Error(`Viewerへの同期停止通知に失敗しました。（${clearError.message}）`)); }
       report(error);
@@ -238,6 +279,10 @@
   }
   function loadViewer() {
     viewerReady = false;
+    setViewerToolbarReady(false);
+    clearTimeout(viewerToolbarTimer);
+    viewerToolbarSeq = 0;
+    viewerToolbarToken = "";
     viewerCard = null;
     clearTimeout(viewerDayTimer);
     clearTimeout(viewerSyncTimer);
@@ -250,6 +295,7 @@
   }
   function showTab(id) {
     activeTab = id;
+    $("viewerToolbar").hidden = id !== "viewer";
     for (const tab of Object.keys(sectionTabs)) $(tab).hidden = tab !== id;
     for (const button of document.querySelectorAll("[data-tab]")) button.setAttribute("aria-pressed", String(button.dataset.tab === id));
     if (id === "viewer") {
@@ -751,8 +797,14 @@
       previous.disabled = true;
       options.unshift(previous);
     }
-    select.replaceChildren(new Option("未入力", ""), ...options, ...(restrictedCourse ? [] : [manualOption]));
-    select.value = value;
+    if (key === "battleShop") {
+      select.replaceChildren(manualOption, new Option("未入力", ""), ...options);
+      if (value) select.value = value;
+      else select.selectedIndex = 1;
+    } else {
+      select.replaceChildren(new Option("未入力", ""), ...options, ...(restrictedCourse ? [] : [manualOption]));
+      select.value = value;
+    }
     $(`manual-${key}`).value = value;
     $(`manual-${key}`).hidden = true;
   }
@@ -1170,6 +1222,54 @@
       return [key, value];
     }));
   }
+  function groupedEditorPicker(key, input, manual, choices) {
+    const vehicle = key === "car" || key === "opponentCar";
+    const groups = vehicle ? C.vehicleGroups(state.settings).map(group => ({
+      name: group.manufacturer || "メーカー未分類", values: [...group.values]
+    })) : Object.entries(state.settings.shopsByArea || {}).map(([name, values]) => ({ name, values: [...values] }));
+    const known = new Set(groups.flatMap(group => group.values));
+    const other = choices.map(([value]) => value).filter(value => value && !known.has(value));
+    if (other.length) groups.push({ name: vehicle ? "メーカー未分類" : "エリア未分類", values: other });
+    const picker = document.createElement("details");
+    picker.className = "editor-grouped-picker";
+    const summary = document.createElement("summary");
+    const sync = () => {
+      summary.textContent = input.selectedOptions[0]?.dataset.manual === "true"
+        ? "直接入力…" : input.value || "未入力";
+    };
+    const choose = (text, action) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = text;
+      button.onclick = () => { action(); sync(); picker.open = false; };
+      return button;
+    };
+    picker.append(summary, choose("未入力", () => { input.value = ""; manual.hidden = true; }));
+    picker.append(choose("直接入力…", () => {
+      const previous = input.value;
+      input.selectedIndex = Array.from(input.options).findIndex(option => option.dataset.manual === "true");
+      manual.hidden = false;
+      manual.value = previous || manual.value;
+      manual.focus();
+    }));
+    for (const group of groups.filter(group => group.values.length)) {
+      const section = document.createElement("details");
+      const heading = document.createElement("summary");
+      heading.textContent = group.name;
+      section.append(heading);
+      for (const value of [...new Set(group.values)]) {
+        section.append(choose(value, () => {
+          if (!Array.from(input.options).some(option => option.value === value)) input.add(new Option(value, value));
+          input.value = value;
+          manual.hidden = true;
+        }));
+      }
+      picker.append(section);
+    }
+    input.hidden = true;
+    sync();
+    return picker;
+  }
   function openRecordEditor(record) {
     if (busy || resetComplete || !isAppRecord(record)) return;
     editingRecordId = record.id;
@@ -1281,8 +1381,7 @@
         input.value = value;
       } else {
         input = document.createElement(["myStars", "opponentStars"].includes(key) ? "textarea" : "input");
-        if (key === "date") { input.type = "text"; input.required = true; setupDateValidation(input); }
-        if (key === "opponent") input.required = true;
+        if (key === "date") { input.type = "text"; setupDateValidation(input); }
         input.value = ["myStars", "opponentStars"].includes(key) ? C.formatStars(value) : value;
       }
       input.setAttribute("aria-label", title.replace("\n", ""));
@@ -1291,38 +1390,10 @@
         label.append(input, caption);
         fieldContainer.append(label, clearToggle);
       } else {
-        if (key === "opponentCar") {
-          const row = document.createElement("span");
-          row.className = "opponent-car-controls";
-          const manufacturer = document.createElement("select");
-          manufacturer.setAttribute("aria-label", "相手車種のメーカー");
-          const groups = C.vehicleGroups(state.settings);
-          if (value && !groups.some(group => group.values.includes(value))) {
-            let unclassified = groups.find(group => group.manufacturer === null);
-            if (!unclassified) groups.push(unclassified = { manufacturer: null, values: [] });
-            unclassified.values.push(value);
-          }
-          const groupKey = group => group.manufacturer === null ? "unclassified" : `manufacturer:${group.manufacturer}`;
-          manufacturer.replaceChildren(new Option("メーカー選択", ""), ...groups.map(group =>
-            new Option(group.manufacturer || "メーカー未分類", groupKey(group))));
-          const selected = groups.find(group => group.values.includes(value));
-          manufacturer.value = selected ? groupKey(selected) : groups.length === 1 && groups[0].manufacturer === null ? "unclassified" : "";
-          const updateVehicles = () => {
-            const current = input.value;
-            const isManual = input.selectedOptions[0]?.dataset.manual === "true";
-            const group = groups.find(item => groupKey(item) === manufacturer.value);
-            const values = [...new Set([...(group?.values || []), current])].filter(Boolean);
-            const manualOption = new Option("直接入力…", "");
-            manualOption.dataset.manual = "true";
-            input.replaceChildren(new Option("未入力", ""), ...values.map(item => new Option(item, item)), manualOption);
-            if (isManual) input.selectedIndex = input.options.length - 1;
-            else input.value = current;
-          };
-          manufacturer.addEventListener("change", updateVehicles);
-          updateVehicles();
-          row.append(manufacturer, input);
-          controls.append(row);
-        } else controls.append(input);
+        controls.append(input);
+        if (["car", "opponentCar", "battleShop", "homeShop", "teamShop"].includes(key)) {
+          controls.append(groupedEditorPicker(key, input, manual, choices));
+        }
         if (manual) controls.append(manual);
         label.append(caption, controls);
         fieldContainer.append(label);
@@ -2091,11 +2162,30 @@
       viewerReady = true;
       clearTimeout(viewerLoadTimer);
       $("viewerStatus").textContent = "Viewerと実績を同期しています。";
+      setViewerToolbarReady(false);
+      viewerToolbarSeq = 0;
+      viewerToolbarToken = crypto.randomUUID();
+      postViewer({ type: "toolbar-init", token: viewerToolbarToken });
+      clearTimeout(viewerToolbarTimer);
+      viewerToolbarTimer = setTimeout(() => {
+        if (!viewerToolbarReady) $("viewerStatus").textContent = "Viewerの共通検索に接続できません。両方を最新版に更新してください。";
+      }, 5000);
       if (state) postViewer({ type: "theme", theme: state.settings.theme === "dark" ? "dark" : "light" });
       if (activeTab === "viewer") postViewer({ type: "display", mode: selectedSections.viewer });
       if (state) void flush().then(() => sendViewerSnapshot(state), error => {
         reportPersistenceFailure(error);
       });
+      return;
+    }
+    if (event.data.type === "toolbar-state" && viewerReady && event.data.token === viewerToolbarToken &&
+        Number.isSafeInteger(event.data.seq) &&
+        event.data.seq >= viewerToolbarSeq && typeof event.data.search === "string" &&
+        typeof event.data.rank === "string" &&
+        [...$("viewerRank").options].some(option => option.value === event.data.rank)) {
+      clearTimeout(viewerToolbarTimer);
+      $("viewerSearch").value = event.data.search;
+      $("viewerRank").value = event.data.rank;
+      setViewerToolbarReady(true);
       return;
     }
     if (event.data.type === "snapshot-ok" && event.data.id === String(viewerSyncId)) {
@@ -2106,6 +2196,7 @@
     if (event.data.type === "snapshot-error" && event.data.id === String(viewerSyncId)) {
       clearTimeout(viewerSyncTimer);
       viewerReady = false;
+      setViewerToolbarReady(false);
       clearTimeout(viewerDayTimer);
       $("viewerStatus").textContent = "Viewerで実績を反映できません。ページを再読み込みしてください。";
       report(new Error("Viewerが実績の同期を拒否しました。"));
@@ -2324,9 +2415,24 @@
       : "4列を反映・保存しました。一致する過去記録がありません。所属店舗を確認するか、相手候補を選んでください。";
     return true;
   }
+  function confirmMissingEntry(values) {
+    const missing = highlightedFields.filter(key => !values[key].trim());
+    if (!missing.length) return Promise.resolve(true);
+    const titles = missing.map(key => (fieldTitles[key] || M.fields.find(([name]) => name === key)[1]).replace("\n", ""));
+    $("entryWarningMessage").textContent = `未入力：${titles.join("、")}`;
+    const dialog = $("entryWarning");
+    dialog.returnValue = "";
+    return new Promise(resolve => {
+      dialog.addEventListener("close", () => resolve(dialog.returnValue === "save"), { once: true });
+      dialog.showModal();
+    });
+  }
+  $("entryWarningEdit").onclick = () => $("entryWarning").close("edit");
+  $("entryWarningSave").onclick = () => $("entryWarning").close("save");
   $("entryForm").onsubmit = event => {
     event.preventDefault();
     void run(async () => {
+      if (!await confirmMissingEntry(state.draft.values)) return;
       const now = new Date().toISOString();
       const next = structuredClone(state);
       for (const key of checkboxes) next.draft.values[key] = $(`field-${key}`).checked ? "1" : "0";
@@ -2335,12 +2441,20 @@
         throw new Error("保存済み記録の訂正はできません。必要ならJSONバックアップを保存し、下書きを破棄して新規入力してください。");
       }
       M.validateRecord(next.draft);
-      next.draft = M.captureOpponentTime(next.draft, next.draft.values, next.settings.shopAliases);
+      if (next.draft.values.opponent.trim()) {
+        next.draft = M.captureOpponentTime(next.draft, next.draft.values, next.settings.shopAliases);
+      } else {
+        delete next.draft.opponentConfirmedAt;
+      }
       delete next.draft.opponentConfirmedIdentity;
       delete next.draft.opponentTimeMode;
-      const allocation = M.nextTemporaryNo(next.records, next.temporaryNoCounters, next.draft.values);
-      next.draft.temporaryNo = allocation.temporaryNo;
-      next.temporaryNoCounters = allocation.counters;
+      if (next.draft.values.date) {
+        const allocation = M.nextTemporaryNo(next.records, next.temporaryNoCounters, next.draft.values);
+        next.draft.temporaryNo = allocation.temporaryNo;
+        next.temporaryNoCounters = allocation.counters;
+      } else {
+        next.draft.temporaryNoPending = true;
+      }
       const number = next.draft.temporaryNo;
       next.records = M.upsert(next.records, { ...next.draft, createdAt: now, updatedAt: now });
       next.draft = newSessionDraft(state.draft.values);
@@ -2351,7 +2465,7 @@
       clearDraftUndo();
       renderDraft();
       renderRecords();
-      $("saveEntry").textContent = `保存完了（仮No. ${number}）`;
+      $("saveEntry").textContent = number ? `保存完了（仮No. ${number}）` : "保存完了（日付入力後に仮No.を採番）";
     });
   };
   $("undoEntry").onclick = () => run(async () => {
@@ -2415,6 +2529,13 @@
           }
         }
         next.records = M.editAppRecord(next.records, editingRecordId, values, new Date().toISOString());
+        const edited = next.records.find(record => record.id === editingRecordId);
+        if (original.temporaryNoPending && edited.values.date) {
+          const allocation = M.nextTemporaryNo(next.records, next.temporaryNoCounters, edited.values);
+          edited.temporaryNo = allocation.temporaryNo;
+          delete edited.temporaryNoPending;
+          next.temporaryNoCounters = allocation.counters;
+        }
         await persist(next);
         state = next;
         $("recordEditor").close();

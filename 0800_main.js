@@ -290,6 +290,7 @@ async function bootstrap() {
             );
 
           }
+          globalThis.notifyRecordToolbar?.();
 
         }
       );
@@ -362,6 +363,7 @@ async function bootstrap() {
           State.searchText = "";
 
           searchInput.value = "";
+          globalThis.notifyRecordToolbar?.();
 
           showMatchingCandidates({
             push: true,
@@ -392,6 +394,7 @@ async function bootstrap() {
           State.searchText = "";
 
           searchInput.value = "";
+          globalThis.notifyRecordToolbar?.();
 
           backToSummaryFromMatching(
             true
@@ -424,6 +427,7 @@ async function bootstrap() {
             syncMyRankSelection(
               e.target.value
             );
+          globalThis.notifyRecordToolbar?.();
 
           log(
             `自分ランク変更：${selectedMyRank}` +

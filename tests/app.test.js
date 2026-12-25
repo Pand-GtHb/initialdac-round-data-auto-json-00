@@ -429,7 +429,7 @@ function createLoadedDataApp({ realData = false, areaPhaseCalls = null, renders 
   return { app, context, records, errors, warnings, clipboard, messages };
 }
 
-test('Newer published data does not block matching, preview, or candidate regeneration', () => {
+test('Newer published data does not block matching or candidate regeneration', () => {
   const { app, records, errors } = createLoadedDataApp();
   const { State } = app;
   assert.equal(app.isIntegratedDataBehindLatestUpdate(), true);
@@ -442,88 +442,12 @@ test('Newer published data does not block matching, preview, or candidate regene
   assert.equal(saved.integratedDataGeneratedAt, State.generatedAt);
   assert.equal(saved.latestUpdateAt, State.latestUpdateAt);
   assert.equal(State.latestCandidateEventIdForCopy, saved.id);
-  app.showMatchingCandidates({ mode: 'preview', push: false });
-  assert.equal(State.matchingContext.mode, 'preview');
-  assert.equal(State.matchingList.length, 10);
-  assert.equal(State.latestCandidateEventIdForCopy, null);
   app.buildMatchingCandidates({ saveEvent: false });
   assert.equal(State.matchingList.length, 10);
   assert.equal(errors.length, 0);
-  app.stopMonitor();
 });
 
-test('MONITOR repeats every ten seconds with a rolling offset, without saves, copying or history pushes', () => {
-  const { app, context, records, clipboard, messages } = createLoadedDataApp();
-  let now = Date.now();
-  context.Date = class extends Date { static now() { return now; } };
-  const timers = new Map();
-  let sequence = 0;
-  context.setTimeout = (callback, delay) => {
-    assert.equal(delay, 10000);
-    timers.set(++sequence, callback);
-    return sequence;
-  };
-  context.clearTimeout = id => timers.delete(id);
-  const listeners = new Map();
-  context.document.addEventListener = (event, callback) => listeners.set(event, callback);
-  context.document.removeEventListener = (event, callback) => {
-    if (listeners.get(event) === callback) listeners.delete(event);
-  };
-  context.history = { pushState() { assert.fail('automatic refresh must not push history'); } };
-  app.State.previewOffsetSec = 15;
-  app.showMatchingCandidates({ mode: 'preview', offsetSec: 15, push: false });
-  assert.equal(app.State.matchingContext.evaluationTimeMs, now + 15000);
-  assert.equal(timers.size, 1);
-  now += 10000;
-  const [id, callback] = timers.entries().next().value;
-  timers.delete(id);
-  callback();
-  assert.equal(app.State.matchingContext.evaluationTimeMs, now + 15000);
-  assert.equal(timers.size, 1);
-  assert.equal(records.filter(r => r.e === 'candidate').length, 0);
-  const monitorMessages = messages.filter(entry => entry.message.startsWith('MONITOR候補生成:'));
-  assert.equal(monitorMessages.length, 2);
-  const firstKey = monitorMessages[0].options.replaceKey;
-  assert(firstKey.startsWith('monitor-candidates-'));
-  assert(monitorMessages.every(entry => entry.options?.replaceKey === firstKey));
-  app.State.previewOffsetSec = 5;
-  app.State.searchText = 'LOADED';
-  app.refreshMonitor();
-  assert.equal(app.State.matchingContext.evaluationTimeMs, now + 5000);
-  assert.equal(app.State.searchText, 'LOADED');
-  assert.equal(timers.size, 1);
-  app.copyToClipboard('name', 'name', 'shop');
-  assert.equal(records.filter(r => r.e === 'copy').length, 0);
-  assert.equal(clipboard.length, 0);
-  context.document.hidden = true;
-  listeners.get('visibilitychange')();
-  assert.equal(timers.size, 0);
-  const previous = app.State.matchingContext.evaluationTimeMs;
-  now += 30000;
-  context.document.hidden = false;
-  listeners.get('visibilitychange')();
-  assert(app.State.matchingContext.evaluationTimeMs > previous);
-  assert.equal(timers.size, 1);
-  assert.equal(messages.filter(entry => entry.message.startsWith('MONITOR候補生成:')).at(-1).options.replaceKey, firstKey);
-  app.setCurrentView(app.STATE.SUMMARY);
-  assert.equal(timers.size, 0);
-  assert.equal(listeners.size, 0);
-  app.showMatchingCandidates({ mode: 'preview', push: false });
-  const secondKey = messages.filter(entry => entry.message.startsWith('MONITOR候補生成:')).at(-1).options.replaceKey;
-  assert.notEqual(secondKey, firstKey);
-  app.showMatchingCandidates({ mode: 'matching', push: false });
-  assert.equal(messages.filter(entry => entry.message.startsWith('候補生成:')).at(-1).options, undefined);
-  assert.equal(timers.size, 0);
-  assert.equal(listeners.size, 0);
-  app.showMatchingCandidates({ mode: 'preview', push: false });
-  const thirdKey = messages.filter(entry => entry.message.startsWith('MONITOR候補生成:')).at(-1).options.replaceKey;
-  assert.notEqual(thirdKey, secondKey);
-  app.refreshMonitor();
-  assert.equal(messages.filter(entry => entry.message.startsWith('MONITOR候補生成:')).at(-1).options.replaceKey, thirdKey);
-  app.stopMonitor();
-});
-
-test('MONITOR skips log-only AREA diagnostics without changing selected candidates', () => {
+test('MW skips log-only AREA diagnostics without changing selected candidates', () => {
   const calls = [];
   const { app } = createLoadedDataApp({ areaPhaseCalls: calls });
   const evaluationTimeMs = Date.now();
@@ -532,22 +456,10 @@ test('MONITOR skips log-only AREA diagnostics without changing selected candidat
     app.buildMatchingCandidates({ mode: 'matching', evaluationTimeMs });
     const selected = app.State.matchingList.map(p => [p.name, p.shopname, p.__score, p.__slotScore]);
     assert.equal(calls.length, index + 1);
-    app.buildMatchingCandidates({ mode: 'preview', evaluationTimeMs });
-    assert.deepEqual(app.State.matchingList.map(p => [p.name, p.shopname, p.__score, p.__slotScore]), selected);
+    const wave = app.evaluateWaveMatchingCandidates(evaluationTimeMs);
+    assert.deepEqual(wave.matchingList.map(p => [p.name, p.shopname, p.__score, p.__slotScore]), selected);
     assert.equal(calls.length, index + 1);
   }
-});
-
-test('MONITOR stops explicitly on automatic generation errors', () => {
-  const { app, context, errors } = createLoadedDataApp();
-  context.setTimeout = () => 1;
-  context.clearTimeout = () => {};
-  app.showMatchingCandidates({ mode: 'preview', push: false });
-  context.document.querySelectorAll = () => { throw new Error('monitor render failed'); };
-  app.refreshMonitor();
-  assert.equal(app.State.monitorTimer, null);
-  assert.equal(app.State.monitorVisibilityHandler, null);
-  assert(errors.some(message => message.includes('monitor render failed')));
 });
 
 test('Live three-group selection logs group ranks and bypasses population transfers', async () => {
@@ -659,9 +571,7 @@ test('Matching notice only appears for updates fetched while matching results ar
   assert.equal(status.hidden, true);
   app.showMatchingCandidates({ mode: 'matching', push: false });
   assert.equal(status.hidden, false);
-  app.showMatchingCandidates({ mode: 'preview', push: false });
-  assert.equal(status.hidden, true);
-  app.showMatchingCandidates({ mode: 'matching', push: false });
+  app.evaluateWaveMatchingCandidates();
   assert.equal(status.hidden, false);
   app.syncMyRankSelection('R8');
   assert.equal(status.hidden, true);
@@ -779,12 +689,9 @@ test('Verified prefetch preserves matching and copy until the next matching requ
   assert.equal(State.prefetchedRoundData, null);
 });
 
-test('MONITOR applies verified prefetch at its next refresh without copying or saving', async () => {
+test('MW applies verified prefetch without overwriting Viewer candidates or saving', async () => {
   const { app, context, records, clipboard } = createLoadedDataApp();
-  let timer;
-  context.setTimeout = (callback, delay) => { assert.equal(delay, 10000); timer = callback; return 1; };
-  context.clearTimeout = () => {};
-  app.showMatchingCandidates({ mode: 'preview', push: false });
+  app.showMatchingCandidates({ mode: 'matching', push: false });
   const oldList = app.State.matchingList;
   const oldGeneration = app.State.generatedAt;
   const generation = new Date().toISOString();
@@ -798,25 +705,20 @@ test('MONITOR applies verified prefetch at its next refresh without copying or s
   await app.prefetchLatestRoundData(generation);
   assert.equal(app.State.generatedAt, oldGeneration);
   assert.equal(app.State.matchingList, oldList);
-  timer();
+  const wave = app.evaluateWaveMatchingCandidates();
   assert.equal(app.State.generatedAt, generation);
-  assert(app.State.matchingList.length > 0);
-  assert(app.State.matchingList.every(player => player.name.startsWith('NEW_')));
-  assert.equal(app.State.matchingContext.mode, 'preview');
-  app.copyToClipboard('test');
+  assert.equal(app.State.matchingList, oldList);
+  assert(wave.matchingList.length > 0);
+  assert(wave.matchingList.every(player => player.name.startsWith('NEW_')));
   assert.equal(clipboard.length, 0);
   assert.equal(records.filter(record => record.e === 'candidate').length, 0);
-  app.stopMonitor();
 });
 
-test('Auto-update OFF keeps prefetch ready through matching and MONITOR until enabled again', async () => {
+test('Auto-update OFF keeps prefetch ready through matching and MW until enabled again', async () => {
   const { app, context } = createLoadedDataApp();
   const { State } = app;
   const status = { hidden: true, title: '' };
   context.document.getElementById = id => id === 'matchingUpdateStatus' ? status : null;
-  let timer;
-  context.setTimeout = callback => { timer = callback; return 1; };
-  context.clearTimeout = () => {};
   const generation = new Date().toISOString();
   const original = State.all;
   const previousGeneration = State.generatedAt;
@@ -837,21 +739,19 @@ test('Auto-update OFF keeps prefetch ready through matching and MONITOR until en
   assert.equal(status.hidden, true);
   assert.equal(State.all, original);
   assert.equal(State.generatedAt, previousGeneration);
-  app.showMatchingCandidates({ mode: 'preview', push: false });
-  timer();
+  app.evaluateWaveMatchingCandidates();
   assert.equal(State.all, original);
   assert.equal(State.generatedAt, previousGeneration);
   assert.equal(State.prefetchedRoundData, next);
   app.setAutoUpdateEnabled(true);
   assert.equal(status.hidden, true);
   assert.equal(State.all, original);
-  timer();
+  const wave = app.evaluateWaveMatchingCandidates();
   assert.equal(State.generatedAt, generation);
-  assert(State.matchingList.length > 0);
-  assert(State.matchingList.every(player => player.name.startsWith('NEW_')));
+  assert(wave.matchingList.length > 0);
+  assert(wave.matchingList.every(player => player.name.startsWith('NEW_')));
   assert.equal(bodyCalls, 1);
   assert.equal(status.hidden, true);
-  app.stopMonitor();
 });
 
 test('Manual Reload uses verified prefetch even with auto-update OFF', async () => {
@@ -1158,6 +1058,7 @@ test('record send logs one correlated result and ignores untrusted or duplicate 
   assert.equal(sends[0].source, 'viewer');
   assert.equal(sends[1].source, 'viewer');
   assert.equal(sends[0].text, undefined);
+  app.State.latestCandidateEventIdForCopy = 'unrelated-viewer-event';
   app.sendWaveCandidate(app.State.all[0]);
   const waveRequest = sent.filter(item => item.message.type === 'apply').at(-1).message;
   receive({ type: 'result', id: waveRequest.id, ok: true });
@@ -1168,6 +1069,36 @@ test('record send logs one correlated result and ignores untrusted or duplicate 
   assert.deepEqual(waveSends.map(record => record.outcome), ['pending', 'success', 'pending', 'error']);
   assert.equal(waveSends[0].requestId, waveSends[1].requestId);
   assert.equal(waveSends[2].requestId, waveSends[3].requestId);
+  assert(waveSends.every(record => record.candidateEventId === null));
+});
+
+test('embedded toolbar synchronizes changes and rejects stale or untrusted commands', () => {
+  const { app, context } = createLoadedDataApp();
+  const listeners = {}, sent = [], events = [];
+  const parent = { postMessage: message => sent.push(message) };
+  const search = { value: '', dispatchEvent: event => events.push(event.type) };
+  const rank = { value: 'R6', options: [{ value: 'R6' }, { value: 'R7' }],
+    dispatchEvent: event => events.push(event.type) };
+  context.Event = class { constructor(type) { this.type = type; } };
+  context.document.getElementById = id => id === 'searchInput' ? search : id === 'myRankSelect' ? rank : null;
+  context.document.body = { classList: { add: name => events.push(name) } };
+  context.window = { parent, addEventListener: (type, callback) => { listeners[type] = callback; } };
+  app.setupRecordBridge();
+  const receive = (data, origin = 'https://pand-gthb.github.io') =>
+    listeners.message({ origin, source: parent, data: { channel: 'dac-record-viewer-v1', ...data } });
+  receive({ type: 'toolbar-init', token: 'current' }, 'https://example.invalid');
+  assert.equal(sent.some(message => message.type === 'toolbar-state'), false);
+  receive({ type: 'toolbar-init', token: 'current' });
+  assert.equal(sent.at(-1).rank, 'R6');
+  receive({ type: 'toolbar-set', field: 'search', value: '相手', seq: 1, token: 'current' });
+  receive({ type: 'toolbar-set', field: 'rank', value: 'R7', seq: 2, token: 'current' });
+  receive({ type: 'toolbar-set', field: 'search', value: '古い', seq: 1, token: 'current' });
+  receive({ type: 'toolbar-set', field: 'rank', value: 'R6', seq: 3, token: 'old' });
+  receive({ type: 'toolbar-set', field: 'rank', value: 'INVALID', seq: 3, token: 'current' });
+  assert.equal(search.value, '相手');
+  assert.equal(rank.value, 'R7');
+  assert.equal(sent.at(-1).seq, 2);
+  assert.deepEqual(events, ['record-toolbar', 'input', 'change']);
 });
 
 test('card changes return the embedded Viewer to rank without generating candidates', () => {
@@ -1943,6 +1874,102 @@ test('live and shadow selection retain more than two Pink candidates without cap
   }
 });
 
+test('manual phase remains separate from learning, survives reload and commits atomically', () => {
+  const { State } = ViewerApp;
+  const previous = { ...State };
+  let saved = null;
+  const storage = {
+    getItem: () => saved,
+    setItem: (key, value) => { saved = value; }
+  };
+  try {
+    State.scoringConfig = ViewerMatching.resolveScoringConfig(
+      JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scoring_config.json'), 'utf8')));
+    State.phaseAdjust = { yellow: 4, pink: -3 };
+    State.manualPhase = { yellow: { committed: 0, pending: 0 }, pink: { committed: 0, pending: 0 } };
+    const yellowBase = ViewerApp.calcYellowCycle();
+    const pinkBase = ViewerApp.calcPinkCycle();
+    ViewerApp.changeManualPhase('yellow', 8, false, storage);
+    ViewerApp.changeManualPhase('pink', -5, false, storage);
+    assert.equal(ViewerApp.calcYellowCycle(), yellowBase + 8);
+    assert.equal(ViewerApp.calcPinkCycle(), pinkBase - 5);
+    assert.deepEqual(State.phaseAdjust, { yellow: 4, pink: -3 });
+    ViewerApp.changeManualPhase('pink', null, true, storage);
+    assert.equal(ViewerApp.getManualPhaseInfo().pink.learned, pinkBase - 5);
+    assert.equal(ViewerApp.getManualPhaseInfo().pink.pending, 0);
+    State.manualPhase = { yellow: { committed: 0, pending: 0 }, pink: { committed: 0, pending: 0 } };
+    ViewerApp.loadManualPhase(storage);
+    assert.equal(ViewerApp.calcYellowCycle(), yellowBase + 8);
+    assert.equal(ViewerApp.calcPinkCycle(), pinkBase - 5);
+    State.phaseDiag = { ...State.phaseDiag, pink: { ...State.phaseDiag.pink } };
+    State.all = [];
+    const day = ViewerPersistence.buildDailyKey(new Date(), 540);
+    ViewerApp.setRecordIntegration({
+      day: `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`,
+      myRankKey: null, matches: []
+    });
+    assert.equal(ViewerApp.calcPinkCycle(), pinkBase - 2);
+    const before = JSON.stringify(State.manualPhase);
+    assert.throws(() => ViewerApp.changeManualPhase('yellow', 999, false, storage), /以内/);
+    assert.throws(() => ViewerApp.changeManualPhase('yellow', null, true, {
+      setItem() { throw new Error('storage failed'); }
+    }), /storage failed/);
+    assert.equal(JSON.stringify(State.manualPhase), before);
+    State.manualPhase.yellow = { committed: 0, pending: 0 };
+    const maxShift = State.scoringConfig.phase.yellow.maxShiftSec;
+    for (let i = 0; i < maxShift * 10; i++) {
+      ViewerApp.changeManualPhase('yellow', 0.1, false, storage);
+      ViewerApp.changeManualPhase('yellow', null, true, storage);
+    }
+    assert.equal(State.manualPhase.yellow.committed, maxShift);
+    assert.throws(() => ViewerApp.changeManualPhase('yellow', 0.1, false, storage), /以内/);
+  } finally {
+    Object.assign(State, previous);
+  }
+});
+
+test('wave candidate evaluation preserves Viewer state and matches preview selection', () => {
+  const { State } = ViewerApp;
+  const previous = { ...State };
+  const origQSA = globalThis.document.querySelectorAll;
+  try {
+    globalThis.document.querySelectorAll = selector =>
+      selector.includes('.ruby-filter:checked') ? [{ value: '7' }] : [];
+    State.scoringConfig = ViewerMatching.resolveScoringConfig(
+      JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scoring_config.json'), 'utf8')));
+    State.myRankKey = 'R7';
+    State.phaseAdjust = { yellow: 0, pink: 0 };
+    State.yellowSamples = [];
+    State.pinkTargets = {};
+    State.copyAreaHistory = [];
+    const now = Date.parse('2026-10-19T10:00:00+09:00');
+    State.filtered = Array.from({ length: 16 }, (_, i) => ({
+      name: `WAVE_${i}`, shopname: 'S', area: '1',
+      onlineBattleRankId: ViewerDomain.RUBY_ID, starCnt: 7,
+      updateDate: `2026/10/19 09:${50 + i % 8}:00`
+    }));
+    State.all = State.filtered;
+    ViewerApp.buildMatchingCandidates({ mode: 'preview', evaluationTimeMs: now, clickedAtMs: now });
+    const selected = State.matchingList.map(player => player.name);
+    assert.ok(selected.length > 0);
+    State.latestCandidateEventIdForCopy = 'existing-copy-event';
+    State.activeCandidateEventId = 'existing-active-event';
+    const before = Object.fromEntries(Object.entries(State).filter(([key]) =>
+      key.startsWith('matching') || key === 'latestCandidateEventIdForCopy' ||
+      key === 'activeCandidateEventId' || key === 'phaseAdjust'));
+    const beforeValues = JSON.stringify(before);
+    const wave = ViewerApp.evaluateWaveMatchingCandidates(now);
+    assert.deepEqual(wave.matchingList.map(player => player.name), selected);
+    for (const [key, value] of Object.entries(before)) assert.strictEqual(State[key], value, key);
+    assert.equal(JSON.stringify(before), beforeValues);
+    assert.notStrictEqual(wave.matchingScoredAll, State.matchingScoredAll);
+    assert.notStrictEqual(wave.matchingSlotPlan, State.matchingSlotPlan);
+  } finally {
+    globalThis.document.querySelectorAll = origQSA;
+    Object.assign(State, previous);
+  }
+});
+
 test('saved shadow diagnostics and timing logs do not change production candidates or learning', () => {
   const { State } = ViewerApp;
   const previous = { ...State };
@@ -2447,6 +2474,27 @@ test('regular export includes record sends, not copy history, and stops on read 
   assert(!html.includes('recoverCopyLogBtn'));
   const main = fs.readFileSync(path.join(__dirname, '..', '0800_main.js'), 'utf8');
   assert(!main.includes('exportCopyRecovery20261025'));
+});
+
+test('shared unmatched search sends with the active Viewer or MW source', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', '0700_app.js'), 'utf8');
+  const start = source.indexOf('function recordUnmatchedSearchMemo(');
+  const end = source.indexOf('\n}', start) + 2;
+  assert.ok(start >= 0 && end > start);
+  const calls = [];
+  let wave = true;
+  const context = require('node:vm').createContext({
+    document: { getElementById: () => ({ value: 'sample' }),
+      body: { classList: { contains: () => wave } } },
+    isRecordFrame: () => true,
+    sendToRecord: (...args) => calls.push(args),
+    logWarn: () => assert.fail('search should not be empty')
+  });
+  require('node:vm').runInContext(source.slice(start, end), context);
+  context.recordUnmatchedSearchMemo();
+  wave = false;
+  context.recordUnmatchedSearchMemo();
+  assert.deepEqual(calls.map(call => call[4]), ['mw', 'viewer']);
 });
 
 test('standalone unmatched text can be copied without creating copy history', () => {

@@ -628,16 +628,6 @@ function buildSummaryModeNavHTML(activeMode) {
           data-summary-mode="${mode.key}"
         >${mode.label}</button>
       `).join("")}
-      <button
-        type="button"
-        class="summary-mode-btn summary-mode-btn-preview${State.matchingContext?.mode === "preview" && activeMode === "both" ? " active" : ""}"
-        data-matching-preview
-      >🔭 MONITOR</button>
-      ${buildMatchingOffsetSelectHTML(
-        "previewOffsetSelect",
-        State.previewOffsetSec,
-        "MONITORの予測時刻"
-      )}
     </div>
   `;
 }
@@ -674,8 +664,7 @@ function setThemeHeaderColor(mode) {
   const colors = {
     rank: "#168a45",
     area: "#7c3fb3",
-    matching: "#e91e63",
-    preview: "#2563a6"
+    matching: "#e91e63"
   };
   const color = colors[mode] || "#168a45";
   if (typeof document !== "undefined" && document.documentElement) {
@@ -693,8 +682,6 @@ function ensureAreaSummaryStyles() {
   style.textContent = `
     :root {
       --theme-header-color: #168a45;
-      --monitor-band-color: #b9daf5;
-      --monitor-text-color: #17324d;
     }
 
     th {
@@ -705,36 +692,6 @@ function ensureAreaSummaryStyles() {
     .matching-cross-rank-table th {
       background: #168a45 !important;
       color: #fff !important;
-    }
-
-    #monitorCountdownHeader {
-      background-color: #edf2f7;
-      background-image: linear-gradient(var(--monitor-band-color), var(--monitor-band-color));
-      background-position: left center;
-      background-repeat: no-repeat;
-      background-size: 0% 100%;
-      animation-fill-mode: both;
-      animation-timing-function: linear;
-    }
-
-    #monitorCountdownHeader th {
-      background: transparent !important;
-      color: var(--monitor-text-color) !important;
-    }
-
-    @keyframes monitor-countdown {
-      from { background-size: 100% 100%; }
-      to { background-size: 0% 100%; }
-    }
-
-    @media (prefers-color-scheme: dark) {
-      :root {
-        --monitor-band-color: #244b70;
-        --monitor-text-color: #f1f5f9;
-      }
-      #monitorCountdownHeader {
-        background-color: #182536;
-      }
     }
 
     .area-summary-list {
@@ -770,18 +727,6 @@ function ensureAreaSummaryStyles() {
       background: #643191;
     }
 
-    .summary-mode-btn-preview,
-    .summary-mode-btn-preview.active {
-      background: var(--monitor-band-color);
-      border-color: #1d4f84;
-      color: var(--monitor-text-color);
-    }
-
-    .summary-mode-btn-preview:hover {
-      background: var(--monitor-band-color);
-      border-color: var(--monitor-text-color);
-    }
-
     .summary-mode-btn.active {
       box-shadow:
         inset 0 0 0 2px rgba(255, 255, 255, 0.5),
@@ -802,7 +747,6 @@ function ensureAreaSummaryStyles() {
       margin-bottom: 0;
       display: grid;
       grid-template-columns:
-        minmax(0, 1fr)
         minmax(0, 1fr)
         minmax(0, 1fr)
         5.75rem;
@@ -1116,7 +1060,7 @@ function ensureAreaSummaryStyles() {
       }
 
       .summary-mode-nav {
-        grid-template-columns: repeat(3, minmax(0, 1fr)) 5.75rem;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) 5.75rem;
       }
 
       .matching-primary-row > button,
@@ -1145,6 +1089,11 @@ function ensureAreaSummaryStyles() {
 
       .area-summary-header-row .area-summary-bar-area {
         display: none;
+      }
+    }
+    @media (max-width: 350px) {
+      .summary-mode-nav {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) 4.25rem;
       }
     }
   `;
@@ -1206,6 +1155,7 @@ function bindSummaryModeButtons(root) {
       if (searchInput) {
         searchInput.value = "";
       }
+      globalThis.notifyRecordToolbar?.();
 
       if (mode === "area") {
         showAreaSummary(true);
@@ -1215,69 +1165,15 @@ function bindSummaryModeButtons(root) {
     });
   });
 
-  const previewBtn =
-    root.querySelector(
-      "[data-matching-preview]"
-    );
-
-  if (previewBtn) {
-    previewBtn.addEventListener(
-      "click",
-      () => {
-        State.searchText = "";
-
-        const searchInput =
-          document.getElementById(
-            "searchInput"
-          );
-
-        if (searchInput) {
-          searchInput.value = "";
-        }
-
-        showMatchingCandidates({
-          push: true,
-          mode: "preview",
-          offsetSec:
-            State.previewOffsetSec
-        });
-      }
-    );
-  }
-
-  const previewOffsetSelect =
-    root.querySelector(
-      "#previewOffsetSelect"
-    );
-
-  if (previewOffsetSelect) {
-    previewOffsetSelect.addEventListener(
-      "change",
-      e => {
-        State.previewOffsetSec =
-          Number(e.target.value) || 0;
-        if (State.currentView === STATE.MATCHING && State.matchingContext?.mode === "preview") {
-          showMatchingCandidates({
-            push: false, mode: "preview", offsetSec: State.previewOffsetSec
-          });
-          if (State.searchText) applyMatchingFilter(State.searchText);
-        }
-      }
-    );
-  }
-
   const nav =
     root.querySelector(
       ".summary-mode-nav"
     );
-  const searchRow =
-    document.getElementById(
-      "searchRow"
-    );
+  const mainButtons = document.querySelector(".main-btn-group");
 
   if (
     nav &&
-    searchRow?.parentNode
+    mainButtons?.parentNode
   ) {
     document
       .querySelectorAll(
@@ -1289,9 +1185,9 @@ function bindSummaryModeButtons(root) {
         }
       });
 
-    searchRow.parentNode.insertBefore(
+    mainButtons.parentNode.insertBefore(
       nav,
-      searchRow
+      mainButtons.nextSibling
     );
   }
 }
@@ -2148,9 +2044,7 @@ function renderMatchingHeader() {
 function renderMatchingTable() {
 
   ensureAreaSummaryStyles();
-  setThemeHeaderColor(
-    State.matchingContext?.mode === "preview" ? "preview" : "matching"
-  );
+  setThemeHeaderColor("matching");
 
   const area =
     document.getElementById(
@@ -2159,7 +2053,7 @@ function renderMatchingTable() {
 
   if (!area) return;
 
-  const modeColor = State.matchingContext?.mode === "preview" ? "#2563a6" : "#e91e63";
+  const modeColor = "#e91e63";
 
   area.innerHTML = `
     ${buildSummaryModeNavHTML("both")}
@@ -2181,7 +2075,7 @@ function renderMatchingTable() {
       <div id="matchingTableWrapper" style="overflow-x:auto;">
         <table>
           <thead>
-            <tr${State.matchingContext?.mode === "preview" ? ' id="monitorCountdownHeader"' : ""}>
+            <tr>
               <th>★・PRIDE</th>
               <th>プレイヤー名</th>
               <th>エリア</th>
@@ -2220,8 +2114,6 @@ function renderMatchingTable() {
   `;
 
   bindSummaryModeButtons(area);
-  syncMonitorCountdown();
-
   if (typeof applyMatchingFilter === "function" && State.searchText) {
     applyMatchingFilter(State.searchText);
   } else {
@@ -2231,26 +2123,6 @@ function renderMatchingTable() {
         : State.matchingList
     );
   }
-}
-
-function syncMonitorCountdown() {
-  const header = document.getElementById("monitorCountdownHeader");
-  if (!header) return;
-  const deadline = State.monitorRefreshAtMs;
-  const duration = State.monitorIntervalMs;
-  if (!Number.isFinite(deadline) || !Number.isFinite(duration) || duration <= 0) {
-    header.style.animationName = "none";
-    return;
-  }
-  if (document.hidden) {
-    header.style.animationPlayState = "paused";
-    return;
-  }
-  const elapsed = Math.max(0, Math.min(duration, Date.now() - (deadline - duration)));
-  header.style.animationName = "monitor-countdown";
-  header.style.animationDuration = `${duration}ms`;
-  header.style.animationDelay = `-${elapsed}ms`;
-  header.style.animationPlayState = "running";
 }
 
 /* =========================================================
@@ -2275,8 +2147,7 @@ function renderMatchingRows(
 ========================================================= */
 function appendLog(
   msg,
-  type = "info",
-  options = {}
+  type = "info"
 ) {
 
   /* =====================================
@@ -2299,14 +2170,7 @@ function appendLog(
 
   if (box) {
 
-    const existingLine = type === "info" && options.replaceKey
-      ? Array.from(box.children).find(child => child.dataset?.logKey === options.replaceKey)
-      : null;
-    const line = existingLine || document.createElement("div");
-
-    if (type === "info" && options.replaceKey) {
-      line.dataset.logKey = options.replaceKey;
-    }
+    const line = document.createElement("div");
 
     line.textContent =
       `[${t}] ${msg}`;
@@ -2322,13 +2186,6 @@ function appendLog(
         "#ff5555";
 
     } else if (
-      type === "info" &&
-      String(msg).startsWith("MONITOR候補生成:")
-    ) {
-
-      line.style.color = "#7dd3fc";
-
-    } else if (
       type === "warn" ||
       String(msg).includes("人口枠調整=")
     ) {
@@ -2342,7 +2199,7 @@ function appendLog(
         "#00ff00";
     }
 
-    if (!existingLine) box.prepend(line);
+    box.prepend(line);
 
     while (
       box.children.length >
@@ -2431,14 +2288,6 @@ function allowLog(
   if (
     message.includes("候補外対戦メモ") ||
     message.includes("候補外メモをクリップボードにコピー")
-  ) {
-    return true;
-  }
-
-  if (
-    message.includes(
-      "MONITORではコピー操作"
-    )
   ) {
     return true;
   }
@@ -2548,11 +2397,10 @@ function allowLog(
 }
 
 const log =
-  (msg, options) =>
+  msg =>
     appendLog(
       msg,
-      "info",
-      options
+      "info"
     );
 
 const logWarn =
@@ -2610,7 +2458,6 @@ const logError =
     highlightMatchingRows,
     renderMatchingHeader,
     renderMatchingTable,
-    syncMonitorCountdown,
     renderMatchingRows,
     appendLog,
     allowLog,

@@ -53,7 +53,7 @@ function createUIContext(customState = {}) {
   return context;
 }
 
-test("MONITOR info updates one row without moving warnings or changing runtime records", () => {
+test("logs retain severity colors, runtime events and the display limit", () => {
   const context = createUIContext();
   const box = {
     children: [],
@@ -67,50 +67,23 @@ test("MONITOR info updates one row without moving warnings or changing runtime r
   context.getNowLabelJa = () => time;
   const records = [];
   context.logEvent = (type, payload) => records.push({ type, payload });
-  const { log, logWarn, logError, appendLog, MAX_LOG_LINES } = context.ViewerUI;
-  const options = { replaceKey: "monitor-candidates" };
-  log("候補生成: first", options);
-  const monitorLine = box.children[0];
+  const { log, logWarn, logError, MAX_LOG_LINES } = context.ViewerUI;
+  log("候補生成: first");
+  assert.equal(box.children[0].style.color, "#00ff00");
   logError("connection failed");
   time = "00:00:10";
-  log("候補生成: second", options);
-  assert.equal(box.children.length, 2);
-  assert.equal(box.children[1], monitorLine);
-  assert.equal(monitorLine.textContent, "[00:00:10] 候補生成: second");
+  log("候補生成: second");
+  assert.equal(box.children.length, 3);
+  assert.equal(box.children[0].textContent, "[00:00:10] 候補生成: second");
   assert.equal(records.length, 1);
   assert.equal(records[0].payload.severity, "error");
+  assert.equal(box.children[1].style.color, "#ff5555");
   logWarn("先読み失敗");
-  appendLog("another failure", "error", options);
   assert.equal(box.children.length, 4);
-  assert.equal(records.length, 3);
-  assert.equal(monitorLine.dataset.type, "info");
-  log("候補生成: MATCHING");
-  assert.equal(box.children.length, 5);
+  assert.equal(box.children[0].style.color, "#ffeb3b");
+  assert.equal(records.length, 2);
   for (let i = 0; i < MAX_LOG_LINES; i++) log(`コピー: ${i}`);
   assert.equal(box.children.length, MAX_LOG_LINES);
-  assert(!box.children.includes(monitorLine));
-  log("候補生成: recreated", options);
-  const replacement = box.children[0];
-  log("候補生成: updated", options);
-  assert.equal(box.children.length, MAX_LOG_LINES);
-  assert.equal(box.children[0], replacement);
-  assert.equal(box.children.filter(line => line.dataset.logKey === options.replaceKey).length, 1);
-  log("候補生成: MATCHING");
-  const matchingLine = box.children[0];
-  const nextSession = { replaceKey: "monitor-candidates-next" };
-  log("MONITOR候補生成: new MONITOR", nextSession);
-  const nextLine = box.children[0];
-  log("MONITOR候補生成: refreshed MONITOR", nextSession);
-  assert.equal(box.children[0], nextLine);
-  assert.equal(box.children[1], matchingLine);
-  assert.equal(box.children[2], replacement);
-  assert(nextLine.textContent.includes("refreshed MONITOR"));
-  assert.equal(nextLine.style.color, "#7dd3fc");
-  assert.equal(matchingLine.style.color, "#00ff00");
-  appendLog("MONITOR候補生成: failure", "error");
-  assert.equal(box.children[0].style.color, "#ff5555");
-  appendLog("MONITOR候補生成: warning", "warn");
-  assert.equal(box.children[0].style.color, "#ffeb3b");
 });
 
 test("renderStars outputs correct stars and line breaks", () => {
@@ -310,32 +283,8 @@ test("MATCHING and PREVIEW render no Phase cycle graph", () => {
     context.ViewerUI.renderMatchingTable();
     assert.match(area.innerHTML, /matchingTableBody/);
     assert.doesNotMatch(area.innerHTML, /許容幅|信頼度|周期 /);
-    assert.equal(area.innerHTML.includes('id="monitorCountdownHeader"'), mode === "preview");
+    assert.doesNotMatch(area.innerHTML, /MONITOR|monitorCountdownHeader|data-matching-preview/);
   }
-});
-
-test("MONITOR header countdown uses the shared deadline and pauses or stops without labels", () => {
-  const context = createUIContext({
-    monitorRefreshAtMs: 20000, monitorIntervalMs: 10000
-  });
-  context.Date = class extends Date { static now() { return 15000; } };
-  const header = { style: {} };
-  context.document.getElementById = id => id === 'monitorCountdownHeader' ? header : null;
-  context.ViewerUI.syncMonitorCountdown();
-  assert.equal(header.style.animationName, 'monitor-countdown');
-  assert.equal(header.style.animationDuration, '10000ms');
-  assert.equal(header.style.animationDelay, '-5000ms');
-  assert.equal(header.style.animationPlayState, 'running');
-  context.document.hidden = true;
-  context.ViewerUI.syncMonitorCountdown();
-  assert.equal(header.style.animationPlayState, 'paused');
-  assert.equal(header.style.animationDelay, '-5000ms');
-  context.State.monitorRefreshAtMs = null;
-  context.ViewerUI.syncMonitorCountdown();
-  assert.equal(header.style.animationName, 'none');
-  assert.match(uiSource, /to \{ background-size: 0% 100%; \}/);
-  assert.match(uiSource, /#monitorCountdownHeader th\s*\{\s*background: transparent !important;\s*color: var\(--monitor-text-color\) !important;/);
-  assert.match(uiSource, /\.summary-mode-btn-preview\.active\s*\{\s*background: var\(--monitor-band-color\);/);
 });
 
 test("AREA search skips Phase and chart aggregation while unfiltered view retains it", () => {

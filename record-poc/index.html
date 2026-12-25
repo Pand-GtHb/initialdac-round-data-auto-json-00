@@ -7,13 +7,13 @@
   <title>DAC Data Recorder</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=194">
+  <link rel="stylesheet" href="./style.css?v=196">
   <script defer src="./catalog.js?v=186"></script>
-  <script defer src="./model.js?v=173"></script>
+  <script defer src="./model.js?v=175"></script>
   <script defer src="./storage.js?v=118"></script>
   <script defer src="./backgrounds.js?v=3"></script>
-  <script defer src="./maintenance.js?v=194"></script>
-  <script defer src="./app.js?v=194"></script>
+  <script defer src="./maintenance.js?v=199"></script>
+  <script defer src="./app.js?v=199"></script>
 </head>
 <body>
 <header><div class="header-row"><h1>DAC Data Recorder <small><span id="appVersion"></span></small></h1>
@@ -34,6 +34,16 @@
     <button type="button" data-tab="settings" aria-pressed="false">設定・バックアップ</button>
   </nav>
   <nav id="subtabs" class="subtabs" aria-label="項目切り替え"></nav>
+  <div id="viewerToolbar" class="viewer-toolbar" hidden>
+    <select id="viewerRank" aria-label="自ランク" disabled>
+      <option value="R1">★1</option><option value="R2">★2</option><option value="R3">★3</option><option value="R4">★4</option>
+      <option value="R5">★5</option><option value="R6">★6</option><option value="R7">★7</option><option value="R8">★8</option>
+      <option value="P_A">PRIDE A</option><option value="P_B">PRIDE B</option><option value="P_C">PRIDE C</option>
+      <option value="P_D">PRIDE D</option><option value="P_E">PRIDE E</option><option value="P_F">PRIDE F</option><option value="P_G">PRIDE G</option>
+    </select>
+    <input id="viewerSearch" type="search" placeholder="プレイヤー名検索..." aria-label="プレイヤー名検索" disabled>
+    <button id="viewerUnmatched" type="button" disabled>該当データなし</button>
+  </div>
   </div>
   <section id="entry">
     <h2 id="entryTitle" hidden></h2>
@@ -284,6 +294,13 @@
   </section>
   <footer><small id="status" role="status" aria-live="polite">読み込み中…</small></footer>
 </main>
+<dialog id="entryWarning" aria-labelledby="entryWarningTitle">
+  <h2 id="entryWarningTitle">未入力の項目があります</h2>
+  <p id="entryWarningMessage"></p>
+  <p>カードが未入力の場合、仮No.には「不明」を使用します。日付が未入力の場合は、入力後の修正時に仮No.を付けます。</p>
+  <button type="button" id="entryWarningEdit">修正</button>
+  <button type="button" id="entryWarningSave" class="primary">保存</button>
+</dialog>
 <dialog id="helpDialog" aria-labelledby="helpTitle">
   <h2 id="helpTitle"></h2>
   <div id="helpContent"></div>
