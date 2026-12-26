@@ -267,6 +267,25 @@ td.center { text-align:center; }
     white-space: nowrap;
 }
 #unmatchedMemoBtn { margin-left: 4px; }
+#searchClear::before, #unmatchedMemoBtn::before { margin-right: .25em; }
+#searchClear::before {
+    content: "";
+    display: inline-block;
+    width: 1.5em;
+    height: 1.5em;
+    vertical-align: -.3em;
+    background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 13 12 5a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8l-5.3 5.3H8.3L4 13Zm2 0 3.2 3.2h3.6l1.5-1.5-5.1-5.1L6 13Zm4.6-4.8 5.1 5.1 1.9-1.9-5.1-5.1-1.9 1.9ZM4 19h16v2H4z'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 13 12 5a2 2 0 0 1 2.8 0l4.2 4.2a2 2 0 0 1 0 2.8l-5.3 5.3H8.3L4 13Zm2 0 3.2 3.2h3.6l1.5-1.5-5.1-5.1L6 13Zm4.6-4.8 5.1 5.1 1.9-1.9-5.1-5.1-1.9 1.9ZM4 19h16v2H4z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+#unmatchedMemoBtn::before { content: "➤"; font-size: 1.5em; margin-right: .1em; }
+@media (max-width: 400px) {
+    body #searchRow { gap: 2px; }
+    #searchRow #searchClear, #searchRow #unmatchedMemoBtn { padding-inline: 1px; }
+    #searchRow #myRankSelect { min-width: 2.75rem; }
+    #searchRow #searchClear { flex-basis: 7.5rem; }
+    #searchRow #unmatchedMemoBtn { flex-basis: 9.5rem; margin-left: 3px; }
+}
 
 /* ---------------------------------------------------------
    ★ スマホ用メインボタンレイアウト
@@ -627,7 +646,7 @@ html[data-wave-theme="light"] body.wave-active { background: transparent; color:
     <button id="searchClear" type="button" aria-label="検索文字をクリア">CLEAR</button>
 </div>
 
-<h2>DAC Data Viewer <small>VAO</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
+<h2>DAC Data Viewer <small>VAP</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
 <p id="backgroundError" role="alert" hidden></p>
 
 <div id="viewer-filter-panel">
@@ -753,8 +772,8 @@ html[data-wave-theme="light"] body.wave-active { background: transparent; color:
 <script src="0500_matching.js?cb=44"></script>
 <script src="0600_ui.js?cb=59"></script>
 <script src="0700_app.js?cb=85"></script>
-<script src="0800_main.js?cb=41"></script>
-<script src="0900_matching_wave.js?cb=35"></script>
+<script src="0800_main.js?cb=42"></script>
+<script src="0900_matching_wave.js?cb=38"></script>
 <script src="record-poc/storage.js?v=118"></script>
 <script src="record-poc/backgrounds.js?v=3"></script>
 <script>

@@ -126,7 +126,7 @@ test('CLEAR updates the search state and the renamed send button keeps the memo 
     document: {
       readyState: 'loading', addEventListener() {},
       getElementById: id => ({ searchInput: input, searchClear: clear }[id] || null),
-      createElement: () => ({})
+      createElement: () => ({ setAttribute(name, value) { this[name] = value; } })
     },
     history: { replaceState() {}, pushState() {} },
     notifyRecordToolbar: () => { notifications++; },
@@ -141,6 +141,7 @@ test('CLEAR updates the search state and the renamed send button keeps the memo 
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '0800_main.js'), 'utf8'), context);
   await context.ViewerMain.bootstrap();
   assert.equal(inserted.textContent, 'データ送信');
+  assert.equal(inserted['aria-label'], 'データ送信');
   inserted.onclick('event');
   assert.deepEqual(sent, ['event', '桜吹雪夜空夢', '', '', 'memo']);
   clearClick();

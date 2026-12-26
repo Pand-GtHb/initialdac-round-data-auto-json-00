@@ -648,6 +648,26 @@ test("波の現在軸を広げても直近30秒の端の円を描画範囲に収
   assert.ok(context.projection(1, -30).x + 9 * past.scale <= 1440);
 });
 
+test("波の時間軸は直近ほど1分の間隔が広く、レーン境界は直線上にある", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const source = html.slice(html.indexOf("function projection("), html.indexOf("function line("));
+  const context = { HORIZON: 360, WINDOW: 30, PLANE_WIDTH: 1350 };
+  vm.runInNewContext(source, context);
+  const near = context.projection(0, 0), far = context.projection(0, 360);
+  assert.equal(near.y, 595);
+  assert.equal(far.y, 115);
+  assert.ok(near.y - context.projection(0, 60).y > 165);
+  assert.ok(context.projection(0, 300).y - far.y < 40);
+  let previousGap = Infinity;
+  for (let seconds = 60; seconds <= 360; seconds += 60) {
+    const point = context.projection(0, seconds);
+    const gap = context.projection(0, seconds - 60).y - point.y;
+    assert.ok(gap > 0 && gap < previousGap);
+    assert.ok(Math.abs((point.x - near.x) / (far.x - near.x) - (point.y - near.y) / (far.y - near.y)) < 1e-12);
+    previousGap = gap;
+  }
+});
+
 test("波の空白クリックは停止・再開し、円の選択や底面外のクリックは切り替えない", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
   const projection = html.slice(html.indexOf("function projection("), html.indexOf("function line("));
@@ -667,6 +687,17 @@ test("波の空白クリックは停止・再開し、円の選択や底面外�
   assert.equal(toggles, 2);
   click({ clientX: 1, clientY: 1 });
   assert.equal(toggles, 2);
+  for (const seconds of [60, 180, 300]) {
+    for (const lane of [0, 1]) {
+      const edge = context.projection(lane, seconds);
+      const inward = lane === 0 ? 1 : -1;
+      click({ clientX: (edge.x + inward) / 2, clientY: edge.y / 2 });
+      assert.equal(toggles, 3);
+      toggles = 2;
+      click({ clientX: (edge.x - inward) / 2, clientY: edge.y / 2 });
+      assert.equal(toggles, 2);
+    }
+  }
   context.state = null;
   click({ clientX: 250, clientY: 177.5 });
   assert.equal(toggles, 2);

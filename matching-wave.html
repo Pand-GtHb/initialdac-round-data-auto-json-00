@@ -129,11 +129,11 @@
 </head>
 <body>
 <main>
-  <h1>MATCHING WAVE <small>MW006</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
+  <h1>MATCHING WAVE <small>MW007</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
   <dialog id="help-dialog" aria-labelledby="help-title">
     <h2 id="help-title">MATCHING WAVEのヘルプ</h2>
     <p id="source-note" class="muted">公開データの生成時刻を基準に過去120分以内の更新を使用します。WAVING中は60秒ごとに再取得し、Pauseで表示時刻と自動取得を停止します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。</p>
-    <p class="muted">WAVING中は実時間の1秒につき表示時刻が1秒進みます。底面のマーカーのない場所を押すと一時停止・再開できます。同じ秒・同じランクのマーカーは横並びで、中心が時刻を表します。重なりを避けるため、混雑時は小さく表示します。マーカーを選択すると相手の名前を表示します。白いマーカーは公開データのLastUpdateであり、対戦時刻や待機を意味しません。レーン幅は表示範囲（今より前30秒〜先6分）にあるレコード数に比例し、周期による重複は除きます。0件のランクはレーンを表示しません。</p>
+    <p class="muted">WAVING中は実時間の1秒につき表示時刻が1秒進みます。時間軸は対数スケールで直近ほど間隔を広く表示します。底面のマーカーのない場所を押すと一時停止・再開できます。同じ秒・同じランクのマーカーは横並びで、中心が時刻を表します。重なりを避けるため、混雑時は小さく表示します。マーカーを選択すると相手の名前を表示します。白いマーカーは公開データのLastUpdateであり、対戦時刻や待機を意味しません。レーン幅は表示範囲（今より前30秒〜先6分）にあるレコード数に比例し、周期による重複は除きます。0件のランクはレーンを表示しません。</p>
     <button id="close-help" type="button">閉じる</button>
   </dialog>
   <div class="toolbar">
@@ -182,7 +182,7 @@
         <span><i class="dot" style="background:#8ee59c"></i>3周期目</span>
         <span><i class="dot" style="background:#b895ff"></i>4周期目</span>
         <span><i class="dot" style="background:#202020"></i>5周期目以降</span>
-        <span><svg class="legend-star" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1 L12.65 7.25 L19.5 7.5 L14 11.75 L16 18.5 L10 14.5 L4 18.5 L6 11.75 L0.5 7.5 L7.35 7.25 Z" fill="#ffc65b" stroke="#e83d87" stroke-width="1.5"/></svg>Pink管理対象（星・塗りは時刻・周期色）</span>
+        <span><svg class="legend-star" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1 L12.65 7.25 L19.5 7.5 L14 11.75 L16 18.5 L10 14.5 L4 18.5 L6 11.75 L0.5 7.5 L7.35 7.25 Z" fill="#ffc65b" stroke="#e83d87" stroke-width="1.5"/></svg>Pink管理対象</span>
       </div>
     </section>
 </main>
@@ -275,8 +275,9 @@ function visibleEvents(data,now) {
   return result;
 }
 function projection(lane,seconds) {
-  const u=Math.max(-WINDOW/HORIZON,Math.min(1,seconds/HORIZON)), scale=1-.6*u;
-  return {x:720+(lane-.5)*PLANE_WIDTH*scale,y:595-480*u,scale};
+  const u=Math.max(-WINDOW/HORIZON,Math.min(1,seconds/HORIZON));
+  const depth=u<0 ? u : Math.log1p(6*u)/Math.log(7), scale=1-.6*depth;
+  return {x:720+(lane-.5)*PLANE_WIDTH*scale,y:595-480*depth,scale};
 }
 function line(a,b,color,width=1) {
   ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.strokeStyle=color; ctx.lineWidth=width; ctx.stroke();
@@ -1084,10 +1085,13 @@ window.setWaveTheme=theme=>{
   draw();
 };
 function wavePlaneContains(x,y) {
-  const far=projection(0,HORIZON), near=projection(0,0);
-  if (y<far.y || y>near.y) return false;
-  const seconds=(near.y-y)/480*HORIZON;
-  return x>=projection(0,seconds).x && x<=projection(1,seconds).x;
+  const farLeft=projection(0,HORIZON), farRight=projection(1,HORIZON);
+  const nearLeft=projection(0,0), nearRight=projection(1,0);
+  if (y<farLeft.y || y>nearLeft.y) return false;
+  const depth=(nearLeft.y-y)/(nearLeft.y-farLeft.y);
+  const left=nearLeft.x+(farLeft.x-nearLeft.x)*depth;
+  const right=nearRight.x+(farRight.x-nearRight.x)*depth;
+  return x>=left && x<=right;
 }
 canvas.addEventListener("click",event=>{
   const rect=canvas.getBoundingClientRect(), x=(event.clientX-rect.left)*canvas.width/rect.width, y=(event.clientY-rect.top)*canvas.height/rect.height;

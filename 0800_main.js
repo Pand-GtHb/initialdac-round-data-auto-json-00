@@ -131,6 +131,7 @@ async function bootstrap() {
       button.id = "unmatchedMemoBtn";
       button.type = "button";
       button.textContent = "データ送信";
+      button.setAttribute("aria-label", "データ送信");
       button.title = "検索文字を未確定の対戦相手メモとして保存";
       button.onclick = event => App.handlePlayerAction(event, searchInput.value, "", "", "memo");
       button.oncontextmenu = event => App.showPlayerActionMenu(event, searchInput.value, "", "", "memo");
