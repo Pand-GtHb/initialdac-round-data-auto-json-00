@@ -388,6 +388,40 @@ test("Pink target staleness & daily cleanup", () => {
   assert.match(cleanedMessage, /日付変更を検知/);
 });
 
+test("candidate retention orders legacy numeric and send snapshot IDs by time", async () => {
+  const keys = Array.from({ length: 301 }, (_, i) => i + 1);
+  keys.push("send:0:unique");
+  const deleted = [];
+  const db = { transaction: () => ({ objectStore: () => ({
+    getAllKeys() {
+      const request = { result: keys };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+    delete: key => deleted.push(key)
+  }) }) };
+  p.pruneCandidateEventsStore(300, db);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(deleted, ["send:0:unique", 1]);
+});
+
+test("candidate snapshot storage failure is reported", () => {
+  const errors = [];
+  const tx = { objectStore: () => ({ put() {} }), error: new Error("quota") };
+  p.logEvent("candidate", { id: "send:1:id", analysisDiagnostics: {} },
+    { db: { transaction: () => tx }, onError: message => errors.push(message) });
+  tx.onabort();
+  assert.match(errors[0], /候補ログの保存失敗.*quota/);
+});
+
+test("candidate retention transaction failure is reported", () => {
+  const errors = [];
+  const tx = { objectStore: () => ({ getAllKeys: () => ({}) }), error: new Error("storage failure") };
+  p.pruneCandidateEventsStore(300, { transaction: () => tx }, message => errors.push(message));
+  tx.onabort();
+  assert.match(errors[0], /ログの整理失敗.*storage failure/);
+});
+
 test("savePinkStateToStorage & restorePinkStateFromStorage preserve state across days", () => {
   const storage = createMockStorage();
   const today = "20261013";

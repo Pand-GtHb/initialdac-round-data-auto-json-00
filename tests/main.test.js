@@ -107,6 +107,49 @@ test('bootstrap gates matching until ready and reports initialization failure', 
   }
 });
 
+test('CLEAR updates the search state and the renamed send button keeps the memo action', async () => {
+  const state = {};
+  let clearClick, sent, inserted, notifications = 0, focused = false;
+  const input = {
+    value: '桜吹雪夜空夢',
+    addEventListener(type, handler) { if (type === 'input') this.oninput = handler; },
+    dispatchEvent() { this.oninput({ target: this }); },
+    focus() { focused = true; }
+  };
+  const clear = {
+    addEventListener(type, handler) { if (type === 'click') clearClick = handler; },
+    insertAdjacentElement(_where, element) { inserted = element; }
+  };
+  const context = vm.createContext({
+    console, Event: class { constructor(type) { this.type = type; } },
+    localStorage: { getItem: () => null, setItem() {} },
+    document: {
+      readyState: 'loading', addEventListener() {},
+      getElementById: id => ({ searchInput: input, searchClear: clear }[id] || null),
+      createElement: () => ({})
+    },
+    history: { replaceState() {}, pushState() {} },
+    notifyRecordToolbar: () => { notifications++; },
+    ViewerApp: {
+      STATE: { SUMMARY: 'summary' }, State: state,
+      isCurrentView: () => false,
+      handlePlayerAction: (...args) => { sent = args; },
+      ensureReloadViewerTime() {}, init: async () => {}
+    },
+    ViewerUI: {}
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', '0800_main.js'), 'utf8'), context);
+  await context.ViewerMain.bootstrap();
+  assert.equal(inserted.textContent, 'データ送信');
+  inserted.onclick('event');
+  assert.deepEqual(sent, ['event', '桜吹雪夜空夢', '', '', 'memo']);
+  clearClick();
+  assert.equal(input.value, '');
+  assert.equal(state.searchText, '');
+  assert.equal(notifications, 1);
+  assert.equal(focused, true);
+});
+
 async function createAutoUpdateMain(storage, errors = [], warnings = []) {
   let change;
   const checkbox = {

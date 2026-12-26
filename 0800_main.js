@@ -116,12 +116,21 @@ async function bootstrap() {
       document.getElementById(
         "searchInput"
       );
+    const searchClear = document.getElementById("searchClear");
+
+    if (searchInput && searchClear) {
+      searchClear.addEventListener("click", () => {
+        searchInput.value = "";
+        searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+        searchInput.focus();
+      });
+    }
 
     if (searchInput && !document.getElementById("unmatchedMemoBtn")) {
       const button = document.createElement("button");
       button.id = "unmatchedMemoBtn";
       button.type = "button";
-      button.textContent = "該当データなし";
+      button.textContent = "データ送信";
       button.title = "検索文字を未確定の対戦相手メモとして保存";
       button.onclick = event => App.handlePlayerAction(event, searchInput.value, "", "", "memo");
       button.oncontextmenu = event => App.showPlayerActionMenu(event, searchInput.value, "", "", "memo");
@@ -129,7 +138,7 @@ async function bootstrap() {
       button.onpointerup = () => App.cancelPlayerActionPress();
       button.onpointercancel = () => App.cancelPlayerActionPress();
       button.onpointermove = event => App.movePlayerActionPress(event);
-      searchInput.insertAdjacentElement("afterend", button);
+      (searchClear || searchInput).insertAdjacentElement("afterend", button);
     }
 
     const analysisLogBtn =

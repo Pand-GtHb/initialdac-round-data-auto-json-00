@@ -6,6 +6,31 @@ const vm = require("node:vm");
 const M = require("../record-poc/model.js");
 const C = require("../record-poc/catalog.js");
 
+test("RecorderのCLEARは検索文字を消し、Viewerへ空文字を同期する", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf('  $("viewerSearch").addEventListener("input"');
+  const end = source.indexOf('  $("viewerRank").addEventListener("change"', start);
+  assert.ok(start >= 0 && end > start);
+  const messages = [];
+  let clear, focused = false;
+  const input = {
+    value: "桜吹雪夜空夢",
+    addEventListener(_type, handler) { this.oninput = handler; },
+    dispatchEvent() { this.oninput({ target: this }); },
+    focus() { focused = true; }
+  };
+  const context = vm.createContext({
+    Event: class { constructor(type) { this.type = type; } },
+    $: id => id === "viewerSearch" ? input : { addEventListener: (_type, handler) => { clear = handler; } },
+    updateViewerToolbar: (field, value) => messages.push({ field, value })
+  });
+  vm.runInContext(source.slice(start, end), context);
+  clear();
+  assert.equal(input.value, "");
+  assert.deepEqual(messages, [{ field: "search", value: "" }]);
+  assert.equal(focused, true);
+});
+
 test("round course names link to official pages only when a link is present", () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
   const start = source.indexOf("  function renderRoundCourses() {");
@@ -1176,6 +1201,19 @@ test("player suggestions use the latest battle time rather than the last edit ti
     opponentConfirmedAt: "2026-12-10T12:00:00+09:00", updatedAt: "2026-12-10T00:00:00Z" };
   assert.equal(M.playerSuggestions([earlier, later], "ABC", {})[0].team, "新チーム");
   assert.equal(M.playerSuggestions([earlier, later], "ABC", {}, later.id)[0].team, "旧チーム");
+});
+
+test("player suggestions retain edit-time tie breaks, shop aliases and timestamp validation", () => {
+  const first = { ...record({ date: "2026-12-10", team: "旧", homeShop: "旧店" }),
+    opponentConfirmedAt: "2026-12-10T10:00:00+09:00", updatedAt: "2026-12-10T11:00:00Z" };
+  const second = { ...record({ date: "2026-12-10", team: "新", homeShop: "新店" }),
+    opponentConfirmedAt: "2026-12-10T10:00:00+09:00", updatedAt: "2026-12-10T12:00:00Z" };
+  const aliases = { 旧店: "新店" };
+  const suggestions = M.playerSuggestions([first, second], "ABC", aliases);
+  assert.equal(suggestions.length, 1);
+  assert.equal(suggestions[0], second.values);
+  assert.throws(() => M.playerSuggestions([first, { ...second, opponentConfirmedAt: "invalid" }], "ABC", aliases),
+    /対戦時刻の形式が不正/);
 });
 
 test("card slot picker selects garage and manufacturer-grouped vehicles by ID", () => {

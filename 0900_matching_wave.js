@@ -40,10 +40,10 @@
     lastEvaluation = now;
   }
 
-  function phaseDataset() {
+  function phaseDataset(population) {
     const generated = app.parseDateJST(state.generatedAt)?.getTime();
     if (!Number.isFinite(generated)) throw new Error("データ生成時刻が不正です。");
-    const records = app.recordPopulation().map(player => {
+    const records = population.map(player => {
       const update = app.parseDateJST(player?.updateDate)?.getTime();
       if (!Number.isFinite(update) || (!player.__recordOnly &&
           (update < generated - 120 * 60 * 1000 || update > generated))) return player;
@@ -54,8 +54,7 @@
     return { generatedAt: state.generatedAt, records };
   }
 
-  function candidateLists() {
-    const population = app.recordPopulation();
+  function candidateLists(population) {
     const counts = new Map();
     for (const player of population) {
       const key = identity(player);
@@ -108,9 +107,10 @@
     const search = state.searchText || "";
     if (evaluation !== appliedEvaluation || graph.waveRevision !== appliedRevision || search !== lastSearch) {
       const context = evaluation.matchingContext;
+      const population = app.recordPopulation();
       const scores = { generatedAt: state.generatedAt, evaluatedAt: context.clickedAtMs,
-        evaluationTimeMs: context.evaluationTimeMs, ...candidateLists() };
-      const dataset = evaluation !== appliedEvaluation || graph.waveRevision !== appliedRevision ? phaseDataset() : null;
+        evaluationTimeMs: context.evaluationTimeMs, ...candidateLists(population) };
+      const dataset = evaluation !== appliedEvaluation || graph.waveRevision !== appliedRevision ? phaseDataset(population) : null;
       if (graph.acceptViewerSnapshot({ dataset, scores, message: "" })) {
         appliedEvaluation = evaluation;
         appliedRevision = graph.waveRevision;
@@ -138,15 +138,24 @@
     }
   }
 
-  window.matchingWaveSelect = token => {
+  window.getMatchingWaveLogContext = () => {
+    const graph = frame.contentWindow;
+    if (!running || !visible || !intersecting || document.hidden || !evaluation ||
+        evaluation !== appliedEvaluation || graph?.waveRevision !== appliedRevision ||
+        !sameInputs(evaluatedInputs, inputs()) || lastSearch !== (state.searchText || "") ||
+        Date.now() - lastEvaluation > 25000 || Date.now() < lastEvaluation - 5000) return null;
+    const displayMode = graph.getWaveSelectionMode?.();
+    if (displayMode !== "byScore" && displayMode !== "predicted") return null;
+    return { evaluation, displayMode };
+  };
+
+  window.matchingWaveSelect = (token, isSearch = false) => {
     const player = targets.get(token);
-    if (!running || !visible || !intersecting || document.hidden || !player || !evaluation ||
-        !sameInputs(evaluatedInputs, inputs()) ||
-        lastSearch !== (state.searchText || "") ||
-        Date.now() - lastEvaluation > 25000 || Date.now() < lastEvaluation - 5000) {
+    const logContext = window.getMatchingWaveLogContext();
+    if (!player || !logContext) {
       throw new Error("候補が更新されたか停止しています。最新の候補を選んでください。");
     }
-    if (!app.sendWaveCandidate(player)) throw new Error("Recorderに接続されていません。Viewerのログを確認してください。");
+    if (!app.sendWaveCandidate(player, isSearch, logContext)) throw new Error("Recorderに接続されていません。Viewerのログを確認してください。");
   };
 
   function updateVisibility() {
@@ -161,7 +170,7 @@
     visible = mode === "wave";
     panel.hidden = !visible;
     document.body.classList.toggle("wave-active", visible);
-    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW005";
+    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW006";
     updateVisibility();
   };
   window.setMatchingWaveTheme = theme => {

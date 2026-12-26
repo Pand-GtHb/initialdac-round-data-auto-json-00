@@ -120,9 +120,10 @@
     const needle = normalizeSearchText(query);
     if (!needle) return [];
     const seen = new Set();
+    const time = matchDateTimeLookup(aliases);
     return [...records].reverse().filter(record =>
       record.id !== excludeId && normalizeSearchText(record.values.opponent).includes(needle)
-    ).sort((a, b) => matchDateTime(b, aliases).localeCompare(matchDateTime(a, aliases)) ||
+    ).sort((a, b) => time(b).localeCompare(time(a)) ||
       (b.updatedAt || "").localeCompare(a.updatedAt || "")).filter(record => {
       const key = JSON.stringify([normalizeName(record.values.opponent), shopKey(record.values.homeShop, aliases)]);
       if (seen.has(key)) return false;
@@ -275,11 +276,7 @@
   }
   function summarizeTeams(records, aliases = {}) {
     const teams = new Map();
-    const times = new Map();
-    const time = record => {
-      if (!times.has(record)) times.set(record, matchDateTime(record, aliases));
-      return times.get(record);
-    };
+    const time = matchDateTimeLookup(aliases);
     for (const record of [...records].sort((a, b) => time(b).localeCompare(time(a)))) {
       const { values } = record;
       if (!values.team.trim()) continue;
@@ -355,6 +352,13 @@
           record.opponentConfirmedIdentity.some(value => typeof value !== "string"))) {
       throw new Error("対戦時刻の相手情報が不正です。");
     }
+  }
+  function matchDateTimeLookup(aliases) {
+    const times = new Map();
+    return record => {
+      if (!times.has(record)) times.set(record, matchDateTime(record, aliases));
+      return times.get(record);
+    };
   }
   function matchDateTime(record, aliases = {}) {
     validateOpponentTime(record);

@@ -185,13 +185,19 @@
   }
   function setViewerToolbarReady(ready) {
     viewerToolbarReady = ready;
-    for (const id of ["viewerRank", "viewerSearch", "viewerUnmatched"]) $(id).disabled = !ready;
+    for (const id of ["viewerRank", "viewerSearch", "viewerSearchClear", "viewerUnmatched"]) $(id).disabled = !ready;
   }
   function updateViewerToolbar(field, value) {
     if (!viewerReady || !viewerToolbarReady) return;
     postViewer({ type: "toolbar-set", field, value, seq: ++viewerToolbarSeq, token: viewerToolbarToken });
   }
   $("viewerSearch").addEventListener("input", event => updateViewerToolbar("search", event.target.value));
+  $("viewerSearchClear").addEventListener("click", () => {
+    const input = $("viewerSearch");
+    input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
+  });
   $("viewerRank").addEventListener("change", event => updateViewerToolbar("rank", event.target.value));
   let viewerPress = null, suppressViewerClick = false;
   function cancelViewerPress() {

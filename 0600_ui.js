@@ -828,21 +828,25 @@ function ensureAreaSummaryStyles() {
     }
 
     #searchInput {
-      flex: 1 1 0;
-      min-width: 0;
-      width: 0 !important;
+      flex: 0 1 10em;
+      min-width: calc(6em + 16px);
+      width: 10em !important;
     }
 
+    #searchClear,
     #unmatchedMemoBtn {
       box-sizing: border-box;
-      flex: 0 0 5.75rem;
-      width: 5.75rem;
+      flex: 0 1 8.625rem;
+      width: 8.625rem;
+      min-width: 0;
       height: 48px;
       padding: 0 3px;
       margin: 0;
       white-space: nowrap;
-      font-size: 12px;
+      font-size: clamp(10px, 3vw, 12px);
     }
+
+    #unmatchedMemoBtn { margin-left: 4px; }
 
     #myRankSelect,
     #searchInput {

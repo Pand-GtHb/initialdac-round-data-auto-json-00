@@ -164,8 +164,8 @@ const STATE = {
   MATCHING: "matching"
 };
 
-const ANALYSIS_SCRIPT_VERSION = "analysis-v25-phase-timing-shadow";
-const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v27_phase_timing";
+const ANALYSIS_SCRIPT_VERSION = "analysis-v26-send-snapshot";
+const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v28_send_snapshot";
 const MAX_LOG_LINES = 100;
 const DEFAULT_FILTER_MINUTES = 120;
 const DEFAULT_MY_RANK_KEY = "R7";
@@ -619,6 +619,14 @@ const ALL_CANDIDATES_COLUMNS = [
   "phaseAdjustValue",
   ...CANDIDATE_TIMING_COLUMNS
 ];
+const AREA_PHASE_DIAGNOSTIC_COLUMNS = [
+  "areaBucketScoredCandidateCount", "areaBucketPhaseMatchedCount", "areaBucketPhaseMatchCount30",
+  "areaBucketPhaseMatchCount60", "areaBucketPhaseScoreSum", "areaBucketPeerPhaseMatchedCount",
+  "areaBucketPeerPhaseMatchCount30", "areaBucketPeerPhaseScoreSum", "areaBucketTop3BaseScoreSum",
+  "areaPhaseDensity30", "areaPhaseCounterfactualBoost", "areaPhaseCounterfactualSlotScore",
+  "areaPhaseCounterfactualSlotRank"
+];
+const AREA_PHASE_DIAGNOSTIC_INDEXES = AREA_PHASE_DIAGNOSTIC_COLUMNS.map(key => ALL_CANDIDATES_COLUMNS.indexOf(key));
 
 const MAX_YELLOW_PHASE_WEIGHT = 0.55;
 
@@ -2630,8 +2638,112 @@ function logRecordSend(request, outcome) {
     requestId: request.id, requestedAt: request.requestedAt,
     logSchemaVersion: ANALYSIS_LOG_SCHEMA_VERSION, scriptVersion: ANALYSIS_SCRIPT_VERSION,
     action: request.action, source: request.source, name: request.name, shop: request.shop, outcome,
-    candidateEventId: request.candidateEventId
+    candidateEventId: request.candidateEventId,
+    evaluationStatus: request.evaluationStatus, evaluationReason: request.evaluationReason,
+    displayMode: request.displayMode,
+    selectionOrigin: request.selectionOrigin, displaySearchText: request.displaySearchText,
+    displayedCandidates: request.displayedCandidates
   }, { onError: message => logError(message) });
+}
+
+function sortedCandidatesByScore(scored) {
+  const score = p => {
+    const value = getCandidateSelectionScore(p);
+    return Number.isFinite(value) ? value : -Infinity;
+  };
+  return [...scored].sort((a, b) => score(b) - score(a));
+}
+
+function scoreTopCandidates(sorted) {
+  const top = [];
+  for (const p of sorted) {
+    const score = getCandidateSelectionScore(p);
+    if (!Number.isFinite(score) || score <= 0) break;
+    top.push({
+      scoreRank: top.length + 1, name: p.name, shopname: p.shopname ?? "",
+      rankKey: p.__rankKey ?? null, score,
+      displayRank: p.displayRank ?? null
+    });
+    if (top.length === 10) break;
+  }
+  return top;
+}
+
+function candidateSummary(p) {
+  return {
+    scoreRank: p.displayRank ?? null, globalScoreRank: p.__scoreRank ?? null,
+    name: p.name, shopname: p.shopname ?? "", rankKey: p.__rankKey ?? null,
+    area: String(p.area ?? ""), score: Number((p.__score ?? 0).toFixed(6)),
+    slotScore: Number((p.__slotScore ?? 0).toFixed(6)),
+    slotBucket: p.__slotBucket ?? p.__detail?.slotBucket ?? null, slotRank: p.__slotRank ?? null,
+    scoreBreakdown: buildScoreBreakdownLog(p.__detail, false),
+    isYellow: Boolean(p.__detail?.isYellow), isPink: Boolean(p.__detail?.isPink),
+    isPinkManaged: Boolean(p.__detail?.isPinkManaged),
+    yellowThreshold: Number(p.__detail?.yellowThreshold ?? 0),
+    pinkThreshold: Number(p.__detail?.pinkThreshold ?? 0),
+    cycleCount: Number(p.__detail?.cycleCount ?? 0), cycleSec: Number(p.__detail?.cycleSec ?? 0),
+    isCrossBucket: Boolean(p.__crossBucket), crossBucketRank: p.__crossBucketRank ?? null,
+    crossBucketScore: Number(p.__crossBucketScore ?? 0),
+    crossBucketSelectionReason: p.__crossBucketSelectionReason ?? null,
+    encounterCount: getPinkTarget(p)?.copyCount ?? 0
+  };
+}
+
+function saveSendCandidateSnapshot(evaluation, request) {
+  const context = evaluation.matchingContext;
+  const snapshot = context.logContext;
+  const scored = evaluation.matchingScoredAll;
+  const sorted = sortedCandidatesByScore(scored);
+  const areaPhaseComputed = context.mode !== "preview";
+  const id = `send:${request.requestedAt}:${request.id}`;
+  const record = {
+    id, t: request.requestedAt, e: "candidate",
+    logSchemaVersion: ANALYSIS_LOG_SCHEMA_VERSION, scriptVersion: ANALYSIS_SCRIPT_VERSION,
+    matchingScriptVersion: MATCHING_SCRIPT_VERSION, trigger: "record-send",
+    evaluationTimeMs: context.evaluationTimeMs, evaluatedAt: context.clickedAtMs,
+    evaluationOffsetSec: context.offsetSec,
+    viewerTier: snapshot.viewerTier, integratedDataGeneratedAt: snapshot.generatedAt,
+    latestUpdateAt: snapshot.latestUpdateAt, summaryFilterAtPrediction: snapshot.filters,
+    scoringConfigSnapshot: context.scoringConfigSnapshot,
+    pinkCycleState: snapshot.pinkCycleState, phaseAdjust: snapshot.phaseAdjust,
+    manualPhase: snapshot.manualPhase,
+    yellowCycle: snapshot.manualPhase.yellow.applied, pinkCycle: snapshot.manualPhase.pink.applied,
+    candidateCount: evaluation.matchingList.length,
+    scoredCandidateCount: scored.length, eligibleCount: evaluation.matchingRankedAll.length,
+    filteredPopulationAfterTimeAndRankFilters: {
+      candidateCount: evaluation.matchingFilteredPopulationCount,
+      scoredCandidateCount: scored.length,
+      pinkCooldownExcludedCandidates: evaluation.matchingCooldownExcludedCandidates
+    },
+    slotPlan: evaluation.matchingSlotPlan,
+    relativePopulationSlotAdjustment: evaluation.matchingSlotAllocationDiagnostics,
+    crossBucketSelection: evaluation.matchingCrossBucketDiagnostics,
+    candidates: evaluation.matchingList.map(p => {
+      const candidate = candidateSummary(p);
+      if (!areaPhaseComputed) {
+        for (const key of AREA_PHASE_DIAGNOSTIC_COLUMNS) candidate.scoreBreakdown[key] = null;
+      }
+      return candidate;
+    }),
+    scoreTop10: scoreTopCandidates(sorted),
+    allCandidatesColumns: ALL_CANDIDATES_COLUMNS,
+    allCandidates: sorted.map(p => {
+      const row = buildAllCandidateRow(p);
+      if (!areaPhaseComputed) {
+        for (const index of AREA_PHASE_DIAGNOSTIC_INDEXES) row[index] = null;
+      }
+      return row;
+    }),
+    areaPhaseDiagnostics: areaPhaseComputed ? "computed" : "not-computed",
+    analysisDiagnostics: { status: "unavailable", reason: "send-snapshot-no-comparison-diagnostics" }
+  };
+  logEvent("candidate", record, { onError: message => logError(message) });
+  try {
+    pruneCandidateEventsStore(LOG_STORAGE_LIMITS.candidateEvents, undefined, message => logError(message));
+  } catch (error) {
+    logError(`候補ログの整理失敗：${error.message}`);
+  }
+  return id;
 }
 
 function recordSendTimer(request) {
@@ -2642,11 +2754,31 @@ function recordSendTimer(request) {
   }, 10000);
 }
 
-function sendToRecord(text, playerName = "", shopName = "", action = "name", source = "viewer") {
+function sendToRecord(text, playerName = "", shopName = "", action = "name", source = "viewer", selectionOrigin = null, waveContext = null) {
   const request = { id: crypto.randomUUID(), requestedAt: Date.now(),
     action, source, name: playerName || text, shop: shopName,
-    candidateEventId: source === "mw" || State.matchingContext?.mode === "preview" ? null
-      : State.latestCandidateEventIdForCopy ?? State.activeCandidateEventId ?? null };
+    candidateEventId: null, evaluationStatus: "unavailable", displayMode: null,
+    evaluationReason: source === "mw" ? "wave-evaluation-unavailable" : "matching-evaluation-unavailable",
+    selectionOrigin: action === "memo" ? "memo" : selectionOrigin,
+    displaySearchText: State.searchText, displayedCandidates: null };
+  if (source === "mw") {
+    const wave = waveContext ?? window.getMatchingWaveLogContext?.();
+    if (wave?.evaluation?.matchingContext?.logContext) {
+      request.candidateEventId = saveSendCandidateSnapshot(wave.evaluation, request);
+      request.evaluationStatus = "available";
+      request.evaluationReason = null;
+      request.displayMode = wave.displayMode;
+    }
+  } else if (isMatchingResultDisplayed() && State.matchingContext.logContext) {
+    request.candidateEventId = State.latestCandidateEventIdForCopy ?? State.activeCandidateEventId ??
+      saveSendCandidateSnapshot(State, request);
+    request.evaluationStatus = "available";
+    request.evaluationReason = null;
+    request.displayMode = "matching";
+    request.displayedCandidates = getMatchingVisibleCandidates().map(p => ({
+      name: p.name, shopname: p.shopname ?? ""
+    }));
+  }
   logRecordSend(request, "pending");
   if (!recordBridgeConnected) {
     logRecordSend(request, "disconnected");
@@ -2667,7 +2799,7 @@ function sendToRecord(text, playerName = "", shopName = "", action = "name", sou
   return true;
 }
 
-function sendWaveCandidate(player) {
+function sendWaveCandidate(player, isSearch = false, waveContext = null) {
   if (!player || typeof player.name !== "string" || !player.name.trim()) {
     throw new Error("相手名を取得できません。");
   }
@@ -2679,7 +2811,7 @@ function sendWaveCandidate(player) {
   const area = getAreaDisplayName(player.__recordOnly ? player.__homeArea ?? "" : player.area);
   const shop = player.shopname ?? "";
   const text = [stars, player.name, area, shop].join("\t").replace(/\r?\n/g, " ");
-  return sendToRecord(text, player.name, shop, "four", "mw");
+  return sendToRecord(text, player.name, shop, "four", "mw", isSearch ? "search" : "candidate", waveContext);
 }
 
 function setupRecordBridge() {
@@ -5245,19 +5377,24 @@ function buildMatchingCandidates(
       null;
   }
 
+  const selectedStars = readSelectedStars();
+  const selectedPrides = readSelectedPrides();
   resultState.matchingContext = {
     mode,
     clickedAtMs,
     evaluationTimeMs,
     offsetSec,
-    scoringConfigSnapshot: State.scoringConfig ? getScoringConfigSnapshot() : null
+    scoringConfigSnapshot: State.scoringConfig ? getScoringConfigSnapshot() : null,
+    logContext: {
+      viewerTier: mapRankKeyToTierKey(State.myRankKey),
+      generatedAt: State.generatedAt || null,
+      latestUpdateAt: State.latestUpdateAt || null,
+      filters: { rangeMinutes: readRangeMinutes(), selectedStars, selectedPrides, searchText: State.searchText },
+      pinkCycleState: State.pinkCycleState ? { ...State.pinkCycleState } : null,
+      phaseAdjust: { ...State.phaseAdjust },
+      manualPhase: getManualPhaseInfo()
+    }
   };
-
-  const selectedStars =
-    readSelectedStars();
-
-  const selectedPrides =
-    readSelectedPrides();
 
   const base =
     State.filtered;
@@ -5703,6 +5840,12 @@ function getMatchingDisplayList(list = State.matchingList || []) {
   return rows;
 }
 
+function getMatchingVisibleCandidates(keyword = State.searchText) {
+  const norm = typeof normalize === "function" ? normalize(keyword) : String(keyword || "").trim().toLowerCase();
+  const base = State.matchingList || [];
+  return norm ? base.filter(p => (p.normalizedName || "").includes(norm)) : getMatchingDisplayList(base);
+}
+
 /* =========================================================
  [9000] Filter Engine:applyFilters【State】【DOM】（旧 [5000]）
 ========================================================= */
@@ -6072,16 +6215,14 @@ function applyMatchingFilter(
     if (matchingHeaderEl) matchingHeaderEl.style.display = "none";
     if (matchingEmptyEl) matchingEmptyEl.style.display = "none";
     if (matchingTableWrap) matchingTableWrap.style.display = "block";
-    renderMatchingRows(getMatchingDisplayList(base));
+    renderMatchingRows(getMatchingVisibleCandidates(keyword));
 
     if (rankSectionEl) rankSectionEl.style.display = "none";
     return;
   }
 
   // 1. MATCHING候補内での絞り込み
-  const matchingFiltered = base.filter(
-    p => (p.normalizedName || "").includes(norm)
-  );
+  const matchingFiltered = getMatchingVisibleCandidates(keyword);
 
   if (rankCountsEl) rankCountsEl.style.display = "none";
   if (matchingHeaderEl) {
@@ -6507,6 +6648,11 @@ async function exportTodayViewerLogsAsJSON() {
         tx.oncomplete = () => resolve(result);
         tx.onabort = () => reject(tx.error ?? new Error("ログ読込中断"));
       });
+      const events = stored[LOG_STORE.events];
+      payload.recordSendEvents = events.filter(event =>
+        event?.e === "record-send" && event.t >= startTs && event.t <= endTs);
+      const linkedCandidateIds = new Set(payload.recordSendEvents.map(event => event.candidateEventId)
+        .filter(id => id !== null && id !== undefined));
       const candidates = stored[LOG_STORE.candidateEvents];
       payload.candidateEvents =
         candidates.filter(
@@ -6520,15 +6666,10 @@ async function exportTodayViewerLogsAsJSON() {
             return (
               ts >= startTs &&
               ts <= endTs
-            );
+            ) || linkedCandidateIds.has(x?.id);
 
           }
-        );
-
-      const events = stored[LOG_STORE.events];
-
-      payload.recordSendEvents = events.filter(event =>
-        event?.e === "record-send" && event.t >= startTs && event.t <= endTs);
+        ).sort((a, b) => Number(a?.t ?? 0) - Number(b?.t ?? 0));
 
       payload.runtimeEvents =
         events.filter(
@@ -7859,11 +8000,7 @@ function saveCandidateEvent(
   /*
    * ログ整合性修正
    *
-   * 以前はここで -45〜45 のハードコード値を
-   * 使っていたため、実際のスコアリングに使う
-   * calcYellowCycle / calcPinkCycle（configの
-   * maxShiftSec を参照）と乖離していた。
-   * ここも同じ config を参照して統一する。
+   * 評価時点の自動学習と手動補正を含む周期を記録する。
    */
   const yellowCfg =
     State.scoringConfig
@@ -7873,21 +8010,9 @@ function saveCandidateEvent(
     State.scoringConfig
       ?.phase?.pink ?? {};
 
-  const yellowCycle =
-    (yellowCfg.baseCycleSec ?? 345) +
-    clamp(
-      State.phaseAdjust?.yellow ?? 0,
-      -(yellowCfg.maxShiftSec ?? 45),
-      (yellowCfg.maxShiftSec ?? 45)
-    );
-
-  const pinkCycle =
-    (pinkCfg.baseCycleSec ?? 345) +
-    clamp(
-      State.phaseAdjust?.pink ?? 0,
-      -(pinkCfg.maxShiftSec ?? 45),
-      (pinkCfg.maxShiftSec ?? 45)
-    );
+  const manualPhase = State.matchingContext.logContext.manualPhase;
+  const yellowCycle = manualPhase.yellow.applied;
+  const pinkCycle = manualPhase.pink.applied;
 
   /*
    * Yellow学習状況
@@ -8056,6 +8181,7 @@ function saveCandidateEvent(
       (pinkCfg.maxShiftSec ?? 45)
     );
 
+  const sorted = sortedCandidatesByScore(State.matchingScoredAll);
   const record = {
 
     t: now,
@@ -8076,6 +8202,7 @@ function saveCandidateEvent(
       "matching-button",
 
     analysisDiagnostics,
+    areaPhaseDiagnostics: "computed",
 
     evaluationTimeMs:
       Number(evaluationTimeMs) || now,
@@ -8134,6 +8261,7 @@ function saveCandidateEvent(
     scoringConfigSnapshot:
       State.matchingContext.scoringConfigSnapshot ?? getScoringConfigSnapshot(),
     pinkCycleState: State.pinkCycleState ? { ...State.pinkCycleState } : null,
+    manualPhase,
 
     recentAreaBoostConfig:
       getRecentAreaBoostConfig(),
@@ -8338,88 +8466,7 @@ function saveCandidateEvent(
       ),
 
     candidates:
-      State.matchingList.map(p => ({
-
-        scoreRank:
-          p.displayRank ?? null,
-        globalScoreRank:
-          p.__scoreRank ?? null,
-
-        name:
-          p.name,
-
-        shopname:
-          p.shopname ?? "",
-
-        rankKey:
-          p.__rankKey ?? null,
-
-        area:
-          String(p.area ?? ""),
-
-        score:
-          Number(
-            (p.__score ?? 0)
-              .toFixed(6)
-          ),
-
-        slotScore:
-          Number(
-            (p.__slotScore ?? 0)
-              .toFixed(6)
-          ),
-
-        slotBucket:
-          p.__slotBucket ??
-          p.__detail?.slotBucket ??
-          null,
-
-        slotRank:
-          p.__slotRank ?? null,
-
-        scoreBreakdown:
-          buildScoreBreakdownLog(
-            p.__detail,
-            false
-          ),
-
-        isYellow:
-          Boolean(p.__detail?.isYellow),
-
-        isPink:
-          Boolean(p.__detail?.isPink),
-
-        isPinkManaged:
-          Boolean(p.__detail?.isPinkManaged),
-
-        yellowThreshold:
-          Number(p.__detail?.yellowThreshold ?? 0),
-
-        pinkThreshold:
-          Number(p.__detail?.pinkThreshold ?? 0),
-
-        cycleCount:
-          Number(p.__detail?.cycleCount ?? 0),
-
-        cycleSec:
-          Number(p.__detail?.cycleSec ?? 0),
-
-        isCrossBucket:
-          Boolean(p.__crossBucket),
-        crossBucketRank:
-          p.__crossBucketRank ?? null,
-        crossBucketScore:
-          Number(
-            p.__crossBucketScore ?? 0
-          ),
-        crossBucketSelectionReason:
-          p.__crossBucketSelectionReason ??
-          null,
-
-        encounterCount:
-          getPinkTarget(p)?.copyCount ?? 0
-
-      })),
+      State.matchingList.map(candidateSummary),
 
     /*
      * 【2026-09 改善5】スコア対象の全候補を分析ログへ保存
@@ -8442,17 +8489,14 @@ function saveCandidateEvent(
      * LOG_STORAGE_LIMITS.candidateEvents による件数上限・
      * 自動整理（pruneCandidateEventsStore）で管理する。
      */
+    scoreTop10:
+      scoreTopCandidates(sorted),
+
     allCandidatesColumns:
       ALL_CANDIDATES_COLUMNS,
 
     allCandidates:
-      [...State.matchingScoredAll]
-        .sort(
-          (a, b) =>
-            getCandidateSelectionScore(b) -
-            getCandidateSelectionScore(a)
-        )
-        .map(buildAllCandidateRow)
+      sorted.map(buildAllCandidateRow)
   };
 
   State.activeCandidateEventId =

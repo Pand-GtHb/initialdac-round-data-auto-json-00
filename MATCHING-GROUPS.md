@@ -27,11 +27,15 @@ YellowのPhase時刻は本番に加え、診断専用で「Lastupdate+58秒」�
 
 ## ログと表示
 
-ViewerのMONITORは廃止し、MATCHING WAVE（MW）で候補を10秒ごとに独立評価する。MWが動作中はViewerへ切り替えても評価を継続し、STOPで停止する。ブラウザのタイマー制限により評価が遅れる場合がある。MWの評価ではAREA・Phase比較診断と候補イベントの保存を省略し、採点・選出はViewerと共有する。MWの吹き出しから記録アプリへ対戦相手を送信できる。
+ViewerのMONITORは廃止し、MATCHING WAVE（MW）で候補を10秒ごとに独立評価する。MWが動作中はViewerへ切り替えても評価を継続し、STOPで停止する。ブラウザのタイマー制限により評価が遅れる場合がある。MWの定期評価ではAREA・Phase比較診断と候補イベントの保存を省略し、採点・選出はViewerと共有する。MWの吹き出しから記録アプリへ対戦相手を送信できる。
+
+記録アプリへの送信時はMATCHING・MW・メモの送信結果を候補評価に対応付ける。MWでは実際に画面へ適用された有効な評価を保存し、予測候補、スコア上位10人、採点対象全員と評価条件を記録する。MATCHINGでは既存の候補イベントを参照し、検索による絞り込みや表示だけ復帰した候補も送信履歴に記録する。有効な評価がない場合は未取得として記録し、再計算で補わない。評価時PhaseとMWの画面表示時Phaseは異なる場合がある。送信成功は対戦成立を意味しない。候補イベントは従来どおり最大300件で、日別JSONにはその日の送信に紐づく別日評価も含める。生成や再送が多い場合、保存期間は1週間より短くなる。
+
+評価に用いた周期は自動学習と手動補正を含み、`manualPhase`にその内訳を記録する。MWではAREA・Phaseの比較診断は計算しないため、該当項目をゼロではなくnullとし、`areaPhaseDiagnostics: not-computed`で区別する。
 
 ViewerのMATCHINGではNOW／5／10／15秒後の予測時刻を選択できる。画面ログの候補生成行は「候補生成」で始まり、通常は緑、警告は黄、エラーは赤で表示する。
 
-ログschemaは`slot_area_v27_phase_timing`。コピーでは新しいコピー履歴を作らず、旧コピー履歴からのYellowの起動時シードのみ互換性のため保持する。記録アプリへの送信は端末内の`events`に、開始の`pending`と結果の`success / error / disconnected / timeout`を同じ`requestId`で記録し、分析JSONの`recordSendEvents`に出力する。通信や履歴保存の失敗は画面ログに通知する。送信履歴には相手名・所属店舗が含まれ、サーバーへ自動送信しない。PinkのPhase起点は当日の保存済み実対戦の最新日時で、分析ログでは`pink-last-match`と記録する。3群方式では`slotPlan`に`selectionPolicy: three-group`と自ランクを記録する。`slotBucket`は`lower / same / higher`、`slotRank`は群内スコア順位。通常群外は`outside-normal`、順位はnull。元の相手ランクは`rankKey`に保持する。AREA人口集計は従来のランク区分。ポップアップの枠内順位・全候補・再浮上比較も群内基準を使う。
+ログschemaは`slot_area_v28_send_snapshot`。コピーでは新しいコピー履歴を作らず、旧コピー履歴からのYellowの起動時シードのみ互換性のため保持する。記録アプリへの送信は端末内の`events`に、開始の`pending`と結果の`success / error / disconnected / timeout`を同じ`requestId`で記録し、分析JSONの`recordSendEvents`に出力する。通信や履歴保存の失敗は画面ログに通知する。送信履歴には相手名・所属店舗が含まれ、サーバーへ自動送信しない。PinkのPhase起点は当日の保存済み実対戦の最新日時で、分析ログでは`pink-last-match`と記録する。3群方式では`slotPlan`に`selectionPolicy: three-group`と自ランクを記録する。`slotBucket`は`lower / same / higher`、`slotRank`は群内スコア順位。通常群外は`outside-normal`、順位はnull。元の相手ランクは`rankKey`に保持する。AREA人口集計は従来のランク区分。ポップアップの枠内順位・全候補・再浮上比較も群内基準を使う。
 
 設定`threeGroupEnabled`省略時は旧方式。3群は通常8枠専用。`threeGroupDiversityGapThreshold`はR7上位用で、その他自ランクの既存PRIDE帯閾値とは別。
 

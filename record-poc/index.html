@@ -7,13 +7,13 @@
   <title>DAC Data Recorder</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./style.css?v=196">
+  <link rel="stylesheet" href="./style.css?v=200">
   <script defer src="./catalog.js?v=186"></script>
-  <script defer src="./model.js?v=175"></script>
+  <script defer src="./model.js?v=176"></script>
   <script defer src="./storage.js?v=118"></script>
   <script defer src="./backgrounds.js?v=3"></script>
-  <script defer src="./maintenance.js?v=199"></script>
-  <script defer src="./app.js?v=199"></script>
+  <script defer src="./maintenance.js?v=205"></script>
+  <script defer src="./app.js?v=200"></script>
 </head>
 <body>
 <header><div class="header-row"><h1>DAC Data Recorder <small><span id="appVersion"></span></small></h1>
@@ -41,8 +41,9 @@
       <option value="P_A">PRIDE A</option><option value="P_B">PRIDE B</option><option value="P_C">PRIDE C</option>
       <option value="P_D">PRIDE D</option><option value="P_E">PRIDE E</option><option value="P_F">PRIDE F</option><option value="P_G">PRIDE G</option>
     </select>
-    <input id="viewerSearch" type="search" placeholder="プレイヤー名検索..." aria-label="プレイヤー名検索" disabled>
-    <button id="viewerUnmatched" type="button" disabled>該当データなし</button>
+    <input id="viewerSearch" type="text" placeholder="プレイヤー名検索..." aria-label="プレイヤー名検索" disabled>
+    <button id="viewerSearchClear" type="button" aria-label="検索文字をクリア" disabled>CLEAR</button>
+    <button id="viewerUnmatched" type="button" disabled>データ送信</button>
   </div>
   </div>
   <section id="entry">

@@ -358,7 +358,7 @@ test('Initial JSON request results preserve successes and isolate failures', asy
   assert.match(results[1].reason.message, /offline/);
 });
 
-function createLoadedDataApp({ realData = false, areaPhaseCalls = null, renders = null } = {}) {
+function createLoadedDataApp({ realData = false, areaPhaseCalls = null, renders = null, pruneCandidates = null } = {}) {
   const vm = require('node:vm');
   const records = [];
   const errors = [];
@@ -399,6 +399,7 @@ function createLoadedDataApp({ realData = false, areaPhaseCalls = null, renders 
     };
   }
   context.ViewerPersistence.logEvent = (type, record) => records.push({ e: type, ...record });
+  if (pruneCandidates) context.ViewerPersistence.pruneCandidateEventsStore = pruneCandidates;
   if (!realData) {
     context.ViewerData.fetchLatestUpdateJson = (...args) => context.latestUpdateRequest(...args);
     context.ViewerData.fetchRoundDataJson = (...args) => context.roundDataRequest(...args);
@@ -1070,6 +1071,129 @@ test('record send logs one correlated result and ignores untrusted or duplicate 
   assert.equal(waveSends[0].requestId, waveSends[1].requestId);
   assert.equal(waveSends[2].requestId, waveSends[3].requestId);
   assert(waveSends.every(record => record.candidateEventId === null));
+});
+
+test('MW candidate and memo sends save both lists and the full applied evaluation', () => {
+  const { app, context, records } = createLoadedDataApp();
+  const evaluatedAt = Date.now();
+  app.State.manualPhase.yellow = { committed: 3, pending: 2 };
+  app.State.manualPhase.pink = { committed: -4, pending: 1 };
+  const expectedPhase = app.getManualPhaseInfo();
+  const evaluation = app.evaluateWaveMatchingCandidates(evaluatedAt);
+  const generatedAt = app.State.generatedAt;
+  let mode = 'predicted';
+  context.window = { parent: {}, getMatchingWaveLogContext: () => ({ evaluation, displayMode: mode }) };
+  context.document.body = { classList: { contains: () => true } };
+  context.document.getElementById = id => id === 'searchInput' ? { value: 'outside' } : null;
+  app.State.generatedAt = 'later generation';
+  app.State.manualPhase.yellow.pending = 7;
+  app.sendWaveCandidate(app.State.all[0], true);
+  mode = 'byScore';
+  app.recordUnmatchedSearchMemo();
+  const sends = records.filter(record => record.e === 'record-send' && record.outcome === 'pending');
+  const candidates = records.filter(record => record.e === 'candidate');
+  assert.equal(candidates.length, 2);
+  assert.notEqual(candidates[0].id, candidates[1].id);
+  assert.equal(sends[0].candidateEventId, candidates[0].id);
+  assert.equal(sends[1].candidateEventId, candidates[1].id);
+  assert.equal(sends[0].selectionOrigin, 'search');
+  assert.equal(sends[1].selectionOrigin, 'memo');
+  assert.deepEqual(sends.map(send => send.displayMode), ['predicted', 'byScore']);
+  for (const candidate of candidates) {
+    assert.equal(candidate.evaluationTimeMs, evaluatedAt);
+    assert.equal(candidate.integratedDataGeneratedAt, generatedAt);
+    assert.equal(candidate.yellowCycle, expectedPhase.yellow.applied);
+    assert.equal(candidate.pinkCycle, expectedPhase.pink.applied);
+    assert.equal(candidate.manualPhase.yellow.pending, 2);
+    assert.equal(candidate.allCandidates.length, evaluation.matchingScoredAll.length);
+    assert.equal(candidate.areaPhaseDiagnostics, 'not-computed');
+    const phaseIndex = candidate.allCandidatesColumns.indexOf('phaseError');
+    for (const key of ['areaBucketScoredCandidateCount', 'areaBucketPhaseMatchedCount',
+      'areaBucketPhaseMatchCount30', 'areaBucketPhaseMatchCount60', 'areaBucketPhaseScoreSum',
+      'areaBucketPeerPhaseMatchedCount', 'areaBucketPeerPhaseMatchCount30', 'areaBucketPeerPhaseScoreSum',
+      'areaBucketTop3BaseScoreSum', 'areaPhaseDensity30', 'areaPhaseCounterfactualBoost',
+      'areaPhaseCounterfactualSlotScore', 'areaPhaseCounterfactualSlotRank']) {
+      const index = candidate.allCandidatesColumns.indexOf(key);
+      assert.notEqual(index, -1, key);
+      assert.equal(candidate.allCandidates[0][index], null, key);
+      assert.equal(candidate.candidates[0].scoreBreakdown[key], null, key);
+    }
+    assert.equal(candidate.allCandidates[0][phaseIndex],
+      evaluation.matchingScoredAll.find(p => p.name === candidate.allCandidates[0][1]).__detail.phaseError);
+    assert.deepEqual(Array.from(candidate.candidates, p => p.name),
+      Array.from(evaluation.matchingList, p => p.name));
+    assert.deepEqual(Array.from(candidate.scoreTop10, p => p.name),
+      Array.from(evaluation.matchingScoredAll)
+        .filter(p => p.__score > 0).sort((a, b) => b.__score - a.__score).slice(0, 10).map(p => p.name));
+  }
+});
+
+test('MATCHING sends reuse the candidate event and missing MW evaluations remain unlinked', () => {
+  const { app, context, records } = createLoadedDataApp();
+  app.State.manualPhase.yellow = { committed: 3, pending: 2 };
+  const expectedCycle = app.getManualPhaseInfo().yellow.applied;
+  app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
+  context.window = { parent: {}, getMatchingWaveLogContext: () => null };
+  app.copyToClipboard('sample', 'LOADED_0', 'SHOP_0', 'four');
+  app.sendWaveCandidate(app.State.all[0]);
+  const candidate = records.find(record => record.e === 'candidate');
+  const sends = records.filter(record => record.e === 'record-send' && record.outcome === 'pending');
+  assert.equal(candidate.yellowCycle, expectedCycle);
+  assert.equal(candidate.manualPhase.yellow.pending, 2);
+  assert.equal(candidate.areaPhaseDiagnostics, 'computed');
+  assert.equal(candidate.scoreTop10.length, 10);
+  assert.equal(sends[0].candidateEventId, candidate.id);
+  assert.equal(sends[0].displayMode, 'matching');
+  assert.equal(sends[0].displayedCandidates.length, app.State.matchingList.length);
+  assert.equal(sends[1].candidateEventId, null);
+  assert.equal(sends[1].evaluationStatus, 'unavailable');
+  assert.equal(records.filter(record => record.e === 'candidate').length, 1);
+});
+
+test('MATCHING send logs the filtered visible candidates, not the unfiltered list', () => {
+  const { app, context, records } = createLoadedDataApp();
+  app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
+  assert.ok(app.State.matchingList.length);
+  context.window = { parent: {} };
+  app.State.searchText = 'no candidate matches';
+  app.copyToClipboard('sample', 'LOADED_0', 'SHOP_0', 'four');
+  const send = records.find(record => record.e === 'record-send' && record.outcome === 'pending');
+  assert.equal(send.displayedCandidates.length, 0);
+});
+
+test('a MATCHING evaluation without an existing event is saved with computed diagnostics', () => {
+  const { app, context, records } = createLoadedDataApp();
+  app.showMatchingCandidates({ mode: 'matching', saveEvent: false, push: false });
+  context.window = { parent: {} };
+  app.copyToClipboard('sample', 'LOADED_0', 'SHOP_0', 'four');
+  const candidate = records.find(record => record.e === 'candidate');
+  const send = records.find(record => record.e === 'record-send' && record.outcome === 'pending');
+  const index = candidate.allCandidatesColumns.indexOf('areaBucketScoredCandidateCount');
+  assert.equal(candidate.areaPhaseDiagnostics, 'computed');
+  assert.notEqual(candidate.allCandidates[0][index], null);
+  assert.equal(send.candidateEventId, candidate.id);
+});
+
+test('a candidate retention failure is reported without blocking Recorder delivery', () => {
+  const { app, context, errors } = createLoadedDataApp({
+    pruneCandidates() { throw new Error('test retention failure'); }
+  });
+  const listeners = {}, sent = [];
+  const parent = { postMessage: message => sent.push(message) };
+  context.window = { parent, addEventListener: (type, fn) => { listeners[type] = fn; } };
+  context.setTimeout = () => 1;
+  context.clearTimeout = () => {};
+  app.setupRecordBridge();
+  const day = ViewerPersistence.buildDailyKey(new Date(), 540);
+  listeners.message({ origin: 'https://pand-gthb.github.io', source: parent, data: {
+    channel: 'dac-record-viewer-v1', type: 'snapshot', id: 'snapshot',
+    payload: { day: `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`, myRankKey: 'R6', matches: [] }
+  } });
+  const evaluation = app.evaluateWaveMatchingCandidates(Date.now());
+  context.window.getMatchingWaveLogContext = () => ({ evaluation, displayMode: 'predicted' });
+  assert.equal(app.sendWaveCandidate(app.State.all[0]), true);
+  assert(sent.some(message => message.type === 'apply'));
+  assert(errors.some(message => /候補ログの整理失敗.*test retention failure/.test(message)));
 });
 
 test('embedded toolbar synchronizes changes and rejects stale or untrusted commands', () => {
@@ -2067,7 +2191,7 @@ test('saved shadow diagnostics and timing logs do not change production candidat
     assert.equal(record.scoringConfigSnapshot.effective.candidateSelection.areaBoost.recentMatch.weight, 0);
     assert.equal(Object.hasOwn(record, 'softmaxBacktest'), false);
     assert.equal(record.analysisDiagnostics.storageCoverage.complete, true);
-    assert.equal(record.logSchemaVersion, 'slot_area_v27_phase_timing');
+    assert.equal(record.logSchemaVersion, 'slot_area_v28_send_snapshot');
     assert.equal(record.scoringConfigSnapshot.effective.candidateSelection.areaBoost.dayRelativeEnabled, false);
     assert.equal(record.analysisDiagnostics.resurfacing.diagnosticOnly, true);
     assert.deepEqual(record.analysisDiagnostics.resurfacing, diagnostics.resurfacing);
@@ -2329,10 +2453,13 @@ test('exportTodayViewerLogsAsJSON uses active LogDB and exports candidateEvents'
 
   // Mock mockLogDB
   const mockCandidates = [
-    { id: 1, t: now, candidates: [{ name: 'TEST_P1' }] }
+    { id: 1, t: now, candidates: [{ name: 'TEST_P1' }] },
+    { id: 3, t: now - 7 * 86400000, candidates: [] },
+    { id: 4, t: now - 7 * 86400000, candidates: [] }
   ];
   const mockEvents = [
-    { id: 2, t: now, e: 'runtime', message: 'test' }
+    { id: 2, t: now, e: 'runtime', message: 'test' },
+    { id: 5, t: now, e: 'record-send', candidateEventId: 3 }
   ];
 
   const mockDb = {
@@ -2370,8 +2497,9 @@ test('exportTodayViewerLogsAsJSON uses active LogDB and exports candidateEvents'
   assert.ok(downloadedFilename.startsWith('viewer_analysis_'), 'filename should match viewer_analysis pattern');
 
   const parsed = JSON.parse(downloadedContent);
-  assert.equal(parsed.candidateEvents.length, 1);
-  assert.equal(parsed.candidateEvents[0].candidates[0].name, 'TEST_P1');
+  assert.equal(parsed.candidateEvents.length, 2);
+  assert.equal(parsed.candidateEvents[0].id, 3);
+  assert.equal(parsed.candidateEvents[1].candidates[0].name, 'TEST_P1');
   assert.equal(parsed.runtimeEvents.length, 1);
   assert.equal(parsed.scoringConfigSnapshot.version, ViewerApp.State.scoringConfig.meta.version);
   assert.equal(parsed.scoringConfigSnapshot.effective.phase.yellow.weight, 0.55);
@@ -2853,7 +2981,7 @@ test('candidate logs preserve numeric Phase, AREA, matchup and selection feature
 });
 test('Startup record carries versions and checksums without per-event bloat', async () => {
   const record = await ViewerApp.buildStartupRecord();
-  assert.equal(record.logSchemaVersion, 'slot_area_v27_phase_timing');
+  assert.equal(record.logSchemaVersion, 'slot_area_v28_send_snapshot');
   assert.ok(record.scriptVersion);
   assert.ok(record.matchingScriptVersion);
   assert.ok('configChecksum' in record);

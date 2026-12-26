@@ -424,7 +424,7 @@
     activeLogDB = db;
   }
 
-  function pruneLogStore(storeName, limit, db = activeLogDB) {
+  function pruneLogStore(storeName, limit, db = activeLogDB, onError = null) {
     if (!db) {
       return;
     }
@@ -437,7 +437,9 @@
       if (keys.length <= limit) {
         return;
       }
-      const sorted = [...keys].sort((a, b) => a - b);
+      const timestamp = key => typeof key === "string" && key.startsWith("send:")
+        ? Number(key.split(":")[1]) : Number(key);
+      const sorted = [...keys].sort((a, b) => timestamp(a) - timestamp(b));
       const toDelete = sorted.slice(0, sorted.length - limit);
       for (const key of toDelete) {
         store.delete(key);
@@ -447,10 +449,15 @@
     req.onerror = (e) => {
       console.error(`[LOG] ${storeName} prune failed`, e);
     };
+    tx.onabort = () => {
+      const message = `ログの整理失敗（${storeName}）：${tx.error?.message ?? "transaction aborted"}`;
+      if (typeof onError === "function") onError(message);
+      else console.error(message);
+    };
   }
 
-  function pruneCandidateEventsStore(limit = LOG_STORAGE_LIMITS.candidateEvents, db = activeLogDB) {
-    pruneLogStore(LOG_STORE.candidateEvents, limit, db);
+  function pruneCandidateEventsStore(limit = LOG_STORAGE_LIMITS.candidateEvents, db = activeLogDB, onError = null) {
+    pruneLogStore(LOG_STORE.candidateEvents, limit, db, onError);
   }
 
   function putLog(storeName, data, db = activeLogDB) {

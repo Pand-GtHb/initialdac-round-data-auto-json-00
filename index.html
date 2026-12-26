@@ -239,21 +239,34 @@ td.center { text-align:center; }
 #searchRow {
     display: flex;
     align-items: center;
-    gap: 10px;
-    width: 95%;
+    gap: 4px;
+    width: 100%;
     margin-top: 8px;
     margin-bottom: 0px;
 }
 
 #searchInput {
-    flex: 1;
+    box-sizing: border-box;
+    flex: 0 1 10em;
+    min-width: calc(6em + 16px);
     padding: 6px 8px;
     font-size: 14px;
     border: 1px solid #ccc;
     border-radius: 4px;
-    width: 95%;
-    max-width: 95%;
+    width: 10em;
+    max-width: 10em;
 }
+#myRankSelect { flex: 0 1 5rem; min-width: 3.5rem; }
+#searchClear, #unmatchedMemoBtn {
+    box-sizing: border-box;
+    flex: 0 1 8.625rem;
+    min-width: 0;
+    width: 8.625rem;
+    margin: 0;
+    padding-inline: 3px;
+    white-space: nowrap;
+}
+#unmatchedMemoBtn { margin-left: 4px; }
 
 /* ---------------------------------------------------------
    ★ スマホ用メインボタンレイアウト
@@ -582,6 +595,7 @@ body.wave-active .sub-btn-group, body.wave-active .summary-mode-nav { display: n
 body.record-toolbar #searchRow { display: none !important; }
 body.wave-active > h2 { display: none; }
 body.wave-active { padding: 4px; }
+body.record-toolbar { padding: 0 6px; }
 html[data-wave-theme="dark"] body.wave-active { background: transparent; color: #e7f2ff; }
 html[data-wave-theme="light"] body.wave-active { background: transparent; color: #173044; }
 #wavePanel[hidden] { display: none; }
@@ -610,9 +624,10 @@ html[data-wave-theme="light"] body.wave-active { background: transparent; color:
         <option value="P_G">PRIDE G</option>
     </select>
     <input id="searchInput" type="text" placeholder="プレイヤー名検索..." aria-label="プレイヤー名検索" />
+    <button id="searchClear" type="button" aria-label="検索文字をクリア">CLEAR</button>
 </div>
 
-<h2>DAC Data Viewer <small>VAN</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
+<h2>DAC Data Viewer <small>VAO</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
 <p id="backgroundError" role="alert" hidden></p>
 
 <div id="viewer-filter-panel">
@@ -733,13 +748,13 @@ html[data-wave-theme="light"] body.wave-active { background: transparent; color:
 
 <script src="0100_utils.js?cb=20"></script>
 <script src="0200_domain.js?cb=35"></script>
-<script src="0300_persistence.js?cb=27"></script>
+<script src="0300_persistence.js?cb=29"></script>
 <script src="0400_data.js?cb=23"></script>
 <script src="0500_matching.js?cb=44"></script>
-<script src="0600_ui.js?cb=57"></script>
-<script src="0700_app.js?cb=83"></script>
-<script src="0800_main.js?cb=40"></script>
-<script src="0900_matching_wave.js?cb=26"></script>
+<script src="0600_ui.js?cb=59"></script>
+<script src="0700_app.js?cb=85"></script>
+<script src="0800_main.js?cb=41"></script>
+<script src="0900_matching_wave.js?cb=35"></script>
 <script src="record-poc/storage.js?v=118"></script>
 <script src="record-poc/backgrounds.js?v=3"></script>
 <script>

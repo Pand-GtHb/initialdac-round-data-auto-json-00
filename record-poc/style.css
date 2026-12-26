@@ -66,16 +66,18 @@ main { flex: 1; display: flex; flex-direction: column; width: 100%; max-width: 9
 .subtabs button[aria-pressed="true"] { position: relative; z-index: 1; background: var(--sheet-background); color: #174e3d;
   border-bottom-color: var(--sheet-background); font-weight: 700; }
 .viewer-toolbar { display: flex; align-items: center; gap: 4px; padding: 5px 0; }
-.viewer-toolbar select { flex: 0 0 5rem; width: 5rem; padding-inline: 3px; }
-.viewer-toolbar input { flex: 1 1 0; width: 0; min-width: 0; }
-.viewer-toolbar button { flex: 0 0 auto; margin: 0; padding-inline: 4px; font-size: .75rem; white-space: nowrap; }
+.viewer-toolbar select { flex: 0 1 5rem; width: 5rem; min-width: 3.5rem; padding-inline: 3px; }
+.viewer-toolbar input { flex: 0 1 10em; width: 10em; min-width: calc(6em + 16px); }
+.viewer-toolbar button { flex: 0 1 8.625rem; width: 8.625rem; min-width: 0; margin: 0; padding-inline: 3px; font-size: clamp(10px, 3vw, 12px); white-space: nowrap; }
+#viewerUnmatched { margin-left: 4px; }
 main > section { flex: 1; border: 2px solid #6b8d7e; border-radius: 0 0 8px 8px; background: var(--sheet-background); padding: 0 6px 6px; }
 main > section[data-custom-background] { background-image: linear-gradient(color-mix(in srgb, var(--sheet-background) 72%, transparent), color-mix(in srgb, var(--sheet-background) 72%, transparent)), var(--custom-background); background-size: cover; background-position: center top; background-attachment: fixed; }
 .background-choices > div { display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, 2fr) auto; align-items: center; gap: 4px; padding: 6px 0; border-bottom: 1px solid #879d94; }
 .background-choices span { grid-column: 2 / -1; overflow-wrap: anywhere; font-size: .85rem; }
 .background-choices img { grid-column: 2 / -1; max-width: 100%; width: 120px; height: 80px; object-fit: contain; object-position: left center; }
 .background-choices img[hidden] { display: none; }
-#viewer { display: flex; flex-direction: column; padding-bottom: 0; }
+#viewer { display: flex; flex-direction: column; padding: 0; }
+#viewerStatus:empty { margin: 0; }
 #viewerFrame { display: block; flex: 1; width: 100%; min-height: 0; height: 0; border: 1px solid #879d94; }
 button, input, select, textarea { font: inherit; border: 1px solid #879d94; border-radius: 8px; padding: 5px 8px; }
 input, select, textarea { width: 100%; background: white; color: #172f29; min-height: 36px; }

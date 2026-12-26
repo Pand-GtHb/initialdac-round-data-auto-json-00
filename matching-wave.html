@@ -13,6 +13,7 @@
   * { box-sizing: border-box; }
   body { margin: 0; }
   main { max-width: 1500px; margin: auto; padding: 22px; }
+  :root.viewer-linked main { max-width: none; padding: 4px 0; }
   h1 { font-size: clamp(22px,3vw,32px); margin: 0 0 8px; }
   h1 small { white-space: nowrap; }
   h2 { font-size: 17px; margin: 18px 0 10px; }
@@ -35,30 +36,36 @@
   .selection-mode[hidden] { display: none; }
   .panel { min-width: 0; border: 1px solid #96b1c0; background: #fff; border-radius: 10px; padding: 14px; }
   :root[data-theme="dark"] .panel { border-color: #29455c; background: #101f30; }
-  :root.viewer-linked .panel { background: transparent; }
+  :root.viewer-linked .panel { background: transparent; padding: 0; }
   .score-chart { position: relative; }
   .scoreboard { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); grid-template-rows: repeat(5,minmax(46px,auto)); gap: 6px 12px; margin-bottom: 12px; }
   .scoreboard[hidden] { display: none; }
-  .score-card { position: relative; z-index: 2; display: grid; grid-template-columns: minmax(0,1fr) max-content; align-items: center; gap: 0 8px; padding: 7px 12px; border: 3px solid #4b5563; border-radius: 8px; background: #e5e7eb; color: #111827; font-size: 18px; font-weight: bold; overflow-wrap: anywhere; }
+  .score-card { position: relative; z-index: 4; display: block; padding: 7px 12px; border: 3px solid #4b5563; border-radius: 8px; background: #e5e7eb; color: #111827; font-size: 18px; font-weight: bold; overflow-wrap: anywhere; }
+  .score-card.ghost { position: absolute; margin: 0; pointer-events: none; }
   button.score-card { width: 100%; text-align: left; font-family: inherit; cursor: pointer; }
   .score-card.predicted { background: #d3ecff; border-color: #1663b6; color: #123457; }
-  .score-card-info { display: grid; grid-column: 1; grid-row: 1 / 3; grid-template-columns: max-content minmax(4.5em,max-content) minmax(0,1fr); min-width: 0; column-gap: 8px; row-gap: 2px; }
-  .score-card-name { min-width: 0; font-size: 1.2em; white-space: nowrap; overflow: hidden; }
+  .score-card-info { display: grid; grid-template-columns: max-content minmax(0,1fr) max-content; min-width: 0; column-gap: 8px; row-gap: 2px; align-items: center; }
+  .score-card-rank { grid-column: 2 / -1; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .score-card-rank img { width: 1.4em; height: 1.4em; object-fit: contain; }
+  .score-card-name { grid-column: 1 / 3; grid-row: 2; min-width: 0; font-size: 26px; white-space: nowrap; overflow: hidden; }
   .score-card-area, .score-card-shop { font-size: 15px; }
-  .score-card-area { grid-column: 2; }
-  .score-card-shop { grid-column: 3; }
-  .score-card small { grid-column: 2; justify-self: end; color: #374151; font-size: 14px; white-space: nowrap; }
-  .score-card.predicted small { color: #123e69; }
+  .score-card-area { grid-column: 1; grid-row: 3; }
+  .score-card-shop { grid-column: 2 / -1; grid-row: 3; min-width: 0; overflow: hidden; }
+  .score-card-phase { grid-column: 3; grid-row: 2; justify-self: end; width: 9em; min-width: 0; color: #374151; font-size: 16px; text-align: right; overflow-wrap: anywhere; }
+  .score-card.predicted .score-card-phase { color: #123e69; }
   .score-card.pink { background: #ffd2e6; color: #5c1036; }
   .score-card.predicted.pink { background: #ebd5fa; color: #4b1f5f; }
-  .score-card.pink small { color: #70163e; }
+  .score-card.pink .score-card-phase { color: #70163e; }
   .search-results { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px 12px; margin-bottom: 12px; }
   .search-results[hidden] { display: none; }
   .score-card.search, .score-card.search.pink { background: #d7f3df; color: #123d22; border-color: #d21f2b; }
-  .score-card.search small { color: #123d22; }
+  .score-card.search .score-card-phase { color: #123d22; }
   .score-card.search-match, .score-card.search { border-color: #d21f2b; box-shadow: inset 0 0 0 3px #d21f2b, 0 0 0 2px #d21f2b; }
+  #phase-controls { margin: 8px 0; }
+  #phase-controls summary { cursor: pointer; font-weight: bold; }
+  .phase-summary-value { display: inline-block; white-space: nowrap; margin-right: .75em; }
+  #phase-controls[open] .phase-summary-values { display: none; }
   .phase-controls { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; align-items: start; margin: 8px 0; }
-  .phase-controls[hidden] { display: none; }
   .phase-group { min-width: 0; display: grid; grid-template-rows: auto auto auto auto; gap: 4px; }
   .phase-stepper { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 4px; align-items: stretch; }
   .phase-stepper button { padding: 6px; }
@@ -72,9 +79,15 @@
   #phase-pink-commit:hover { background: #edaacb; }
   #phase-error { grid-column: 1 / -1; }
   .score-connectors { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
+  .score-connectors.overlay { z-index: 5; }
+  .viewport { position: relative; }
   canvas { display: block; width: 100%; height: auto; border-radius: 6px; cursor: pointer; }
+  .pause-indicator { position: absolute; left: 50%; top: 50%; z-index: 6; transform: translate(-50%,-50%); display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-radius: 6px; background: rgba(13,31,46,.86); color: #fff; font-size: 20px; font-weight: bold; pointer-events: none; }
+  .pause-indicator[hidden] { display: none; }
+  .pause-indicator::before { content: ""; width: 7px; height: 24px; border-left: 5px solid; border-right: 5px solid; }
   .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 13px; color: #29485d; margin-top: 10px; }
   .dot { display: inline-block; width: 12px; height: 12px; border: 1px solid #687e8b; border-radius: 50%; margin-right: 5px; }
+  .legend-star { width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; }
   .muted { color: #466478; font-size: 13px; }
   .status { color: #174e6b; font-weight: bold; white-space: pre-line; }
   .status-grid { display: grid; grid-template-columns: max-content max-content minmax(0,1fr); column-gap: .35em; }
@@ -96,19 +109,18 @@
     .selection-mode:not([hidden]) { display: contents; }
     .selection-mode button { min-width: 0; white-space: normal; line-height: 1.2; }
     .scoreboard { gap: 4px; }
-    .score-card { align-items: stretch; gap: 2px; padding: 4px; border-width: 2px; font-size: clamp(10px,3vw,14px); }
+    .score-card { padding: 4px; border-width: 2px; font-size: clamp(10px,3vw,14px); }
     .score-card-info { column-gap: 3px; }
+    .score-card-rank { gap: 2px; font-size: .92em; }
+    .score-card-rank img { width: 1.2em; height: 1.2em; }
+    .score-card-name { font-size: clamp(16px,5vw,24px); }
+    .score-card-phase { font-size: clamp(12px,3.5vw,16px); }
     .score-card-area, .score-card-shop { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .85em; }
-    .score-card small { font-size: .8em; }
   }
   @media (max-width: 850px) {
-    .score-card { grid-template-columns: repeat(2,minmax(0,1fr)); }
-    .score-card-info { grid-column: 1 / -1; grid-row: 1; grid-template-columns: max-content minmax(0,max-content) minmax(0,1fr); }
-    .score-card-name { grid-column: 1 / -1; grid-row: 2; }
-    .score-card-area { grid-column: 1 / 3; grid-row: 3; }
-    .score-card-shop { grid-column: 3; grid-row: 3; min-width: 0; overflow: hidden; }
-    .score-card small { grid-column: auto; justify-self: start; min-width: 0; white-space: normal; }
-    .score-card small:last-child { justify-self: end; }
+    .score-card-name { grid-column: 1 / -1; }
+    .score-card-phase { grid-column: 1 / -1; grid-row: 3; justify-self: start; width: auto; max-width: 100%; text-align: left; }
+    .score-card-area, .score-card-shop { grid-row: 4; }
   }
   @media (max-width: 500px) {
     .phase-controls { grid-template-columns: 1fr; }
@@ -117,11 +129,11 @@
 </head>
 <body>
 <main>
-  <h1>MATCHING WAVE <small>MW005</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
+  <h1>MATCHING WAVE <small>MW006</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
   <dialog id="help-dialog" aria-labelledby="help-title">
     <h2 id="help-title">MATCHING WAVEのヘルプ</h2>
-    <p id="source-note" class="muted">公開データの生成時刻を基準に過去120分以内の更新を使用します。WAVING中は60秒ごとに再取得し、STOPで表示時刻と自動取得を停止します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。</p>
-    <p class="muted">WAVING中は実時間の1秒につき表示時刻が1秒進みます。同じ秒・同じランクの円は横並びで、円の中心が時刻を表します。重なりを避けるため、混雑時は円を小さく表示します。円を選択すると相手の名前を表示します。レーン幅は表示範囲（今より前30秒〜先6分）にあるレコード数に比例し、周期による重複は除きます。0件のランクはレーンを表示しません。</p>
+    <p id="source-note" class="muted">公開データの生成時刻を基準に過去120分以内の更新を使用します。WAVING中は60秒ごとに再取得し、Pauseで表示時刻と自動取得を停止します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。</p>
+    <p class="muted">WAVING中は実時間の1秒につき表示時刻が1秒進みます。底面のマーカーのない場所を押すと一時停止・再開できます。同じ秒・同じランクのマーカーは横並びで、中心が時刻を表します。重なりを避けるため、混雑時は小さく表示します。マーカーを選択すると相手の名前を表示します。白いマーカーは公開データのLastUpdateであり、対戦時刻や待機を意味しません。レーン幅は表示範囲（今より前30秒〜先6分）にあるレコード数に比例し、周期による重複は除きます。0件のランクはレーンを表示しません。</p>
     <button id="close-help" type="button">閉じる</button>
   </dialog>
   <div class="toolbar">
@@ -132,21 +144,24 @@
       <button id="mode-predicted" type="button" data-mode="predicted" aria-pressed="false">予測10枠（青色）</button>
     </div>
   </div>
-  <div id="phase-controls" class="phase-controls" hidden>
-    <div class="phase-group">
-      <strong>Yellow</strong>
-      <div class="phase-stepper"><button id="phase-yellow-down" type="button" aria-label="YellowのPhaseを1秒減らす">▼</button><output id="phase-yellow" aria-label="Yellowの適用Phase"></output><button id="phase-yellow-up" type="button" aria-label="YellowのPhaseを1秒増やす">▲</button></div>
-      <span id="phase-yellow-info" class="phase-detail"></span>
-      <div class="phase-actions"><button id="phase-yellow-reset" type="button">学習値に戻す</button><button id="phase-yellow-commit" type="button">Yellow学習値に反映</button></div>
+  <details id="phase-controls" hidden>
+    <summary>Phase： <span class="phase-summary-values"><span class="phase-summary-value">Yellow＝<span id="phase-yellow-summary">—</span></span><span class="phase-summary-value">Pink＝<span id="phase-pink-summary">—</span></span></span></summary>
+    <div class="phase-controls">
+      <div class="phase-group">
+        <strong>Yellow</strong>
+        <div class="phase-stepper"><button id="phase-yellow-down" type="button" aria-label="YellowのPhaseを1秒減らす">▼</button><output id="phase-yellow" aria-label="Yellowの適用Phase"></output><button id="phase-yellow-up" type="button" aria-label="YellowのPhaseを1秒増やす">▲</button></div>
+        <span id="phase-yellow-info" class="phase-detail"></span>
+        <div class="phase-actions"><button id="phase-yellow-reset" type="button">学習値に戻す</button><button id="phase-yellow-commit" type="button">Yellow学習値に反映</button></div>
+      </div>
+      <div class="phase-group">
+        <strong>Pink</strong>
+        <div class="phase-stepper"><button id="phase-pink-down" type="button" aria-label="PinkのPhaseを1秒減らす">▼</button><output id="phase-pink" aria-label="Pinkの適用Phase"></output><button id="phase-pink-up" type="button" aria-label="PinkのPhaseを1秒増やす">▲</button></div>
+        <span id="phase-pink-info" class="phase-detail"></span>
+        <div class="phase-actions"><button id="phase-pink-reset" type="button">学習値に戻す</button><button id="phase-pink-commit" type="button">Pink学習値に反映</button></div>
+      </div>
+      <span id="phase-error" class="status error" role="alert"></span>
     </div>
-    <div class="phase-group">
-      <strong>Pink</strong>
-      <div class="phase-stepper"><button id="phase-pink-down" type="button" aria-label="PinkのPhaseを1秒減らす">▼</button><output id="phase-pink" aria-label="Pinkの適用Phase"></output><button id="phase-pink-up" type="button" aria-label="PinkのPhaseを1秒増やす">▲</button></div>
-      <span id="phase-pink-info" class="phase-detail"></span>
-      <div class="phase-actions"><button id="phase-pink-reset" type="button">学習値に戻す</button><button id="phase-pink-commit" type="button">Pink学習値に反映</button></div>
-    </div>
-    <span id="phase-error" class="status error" role="alert"></span>
-  </div>
+  </details>
   <p id="status" class="status" role="status">公開データを取得しています…</p>
   <p id="viewer-status" class="status" role="status" hidden></p>
     <section class="panel" aria-label="ランク別の予測到着図">
@@ -155,28 +170,32 @@
         <div id="search-results" class="search-results" aria-label="波内の検索結果" hidden></div>
         <div class="viewport">
           <canvas id="chart" width="1440" height="700" aria-label="公開データから仮定したランク別の予測タイミング。奥が未来、手前が現在"></canvas>
+          <div id="pause-indicator" class="pause-indicator" aria-hidden="true" hidden>Pause</div>
         </div>
         <svg id="score-connectors" class="score-connectors" aria-hidden="true"></svg>
+        <svg id="score-connectors-overlay" class="score-connectors overlay" aria-hidden="true"></svg>
       </div>
       <div class="legend">
-        <span><i class="dot" style="background:#e8f4ff"></i>実際の更新時刻</span>
-        <span><i class="dot" style="background:#ffc65b"></i>1・5・9…周期目</span>
-        <span><i class="dot" style="background:#68caff"></i>2・6・10…周期目</span>
-        <span><i class="dot" style="background:#8ee59c"></i>3・7・11…周期目</span>
-        <span><i class="dot" style="background:#b895ff"></i>4・8・12…周期目</span>
-        <span><i class="dot" style="background:#ff62ad;border:2px solid #ffc65b"></i>Pink管理対象（縁が周期色）</span>
+        <span><i class="dot" style="background:#e8f4ff"></i>LastUpdate</span>
+        <span><i class="dot" style="background:#ffc65b"></i>1周期目</span>
+        <span><i class="dot" style="background:#68caff"></i>2周期目</span>
+        <span><i class="dot" style="background:#8ee59c"></i>3周期目</span>
+        <span><i class="dot" style="background:#b895ff"></i>4周期目</span>
+        <span><i class="dot" style="background:#202020"></i>5周期目以降</span>
+        <span><svg class="legend-star" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1 L12.65 7.25 L19.5 7.5 L14 11.75 L16 18.5 L10 14.5 L4 18.5 L6 11.75 L0.5 7.5 L7.35 7.25 Z" fill="#ffc65b" stroke="#e83d87" stroke-width="1.5"/></svg>Pink管理対象（星・塗りは時刻・周期色）</span>
       </div>
     </section>
 </main>
+<script src="0200_domain.js?cb=35"></script>
 <script>
 "use strict";
 const SOURCE="https://pand-gthb.github.io/initialdac-round-data-auto-json-00/integrated_data.json";
 const RUBY_ID="dcb98f86f149cf71d3707a1592072e7838f0811140c24238820dff2b82602a85";
 const RANKS=["R1","R2","R3","R4","R5","R6","R7","R8","P-A","P-B","P-C","P-D","P-E","P-F","P-G"];
 const BANDS=[[1,99],[100,499],[500,999],[1000,4999],[5000,9999],[10000,49999],[50000,Infinity]];
-const CYCLE=345, HORIZON=360, WINDOW=30, MAX_AGE=120*60;
-const COLORS=["#e8f4ff","#ffc65b","#68caff","#8ee59c","#b895ff"];
-const cycleColor=cycle=>COLORS[cycle===0 ? 0 : 1+(cycle-1)%4];
+const CYCLE=345, HORIZON=360, WINDOW=30, MAX_AGE=120*60, PLANE_WIDTH=1350;
+const COLORS=["#e8f4ff","#ffc65b","#68caff","#8ee59c","#b895ff","#202020"];
+const cycleColor=cycle=>COLORS[Math.min(cycle,5)];
 const $=id=>document.getElementById(id);
 $("open-help").addEventListener("click",()=>$("help-dialog").showModal());
 $("close-help").addEventListener("click",()=>$("help-dialog").close());
@@ -190,6 +209,9 @@ let viewerScores=null, selectionMode="byScore";
 let active=!viewerLinked;
 let connectorAnchors=new Map();
 let scoreCardsSignature="", searchCardsSignature="", scoreShopWidth=-1, searchShopWidth=-1;
+const motionPreference=window.matchMedia?.("(prefers-reduced-motion: reduce)");
+const cardAnimations=new Set();
+let connectorFrame=null;
 
 function identity(record) {
   const name=typeof record?.name==="string" ? record.name.normalize("NFKC").trim() : "";
@@ -254,7 +276,7 @@ function visibleEvents(data,now) {
 }
 function projection(lane,seconds) {
   const u=Math.max(-WINDOW/HORIZON,Math.min(1,seconds/HORIZON)), scale=1-.6*u;
-  return {x:720+(lane-.5)*1305*scale,y:595-480*u,scale};
+  return {x:720+(lane-.5)*PLANE_WIDTH*scale,y:595-480*u,scale};
 }
 function line(a,b,color,width=1) {
   ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.strokeStyle=color; ctx.lineWidth=width; ctx.stroke();
@@ -263,10 +285,19 @@ function text(value,x,y,color="#b8d0e5",size=15,align="center") {
   ctx.fillStyle=color; ctx.font=`${size}px "Yu Gothic", Meiryo, sans-serif`; ctx.textAlign=align; ctx.fillText(value,x,y);
 }
 function marker(x,y,radius,color,highlight,pink) {
-  const strokeWidth=Math.min(pink?3:highlight?1.5:.6,radius);
-  ctx.beginPath(); ctx.arc(x,y,radius-strokeWidth/2,0,Math.PI*2);
-  ctx.fillStyle=pink?"#ff62ad":color; ctx.fill();
-  ctx.strokeStyle=pink?color:highlight?"#fff":"#182c3d";
+  const strokeWidth=Math.min(pink?Math.min(1.5,radius*.18):highlight || color===COLORS[5]?1.5:.6,radius);
+  const outer=radius-strokeWidth/2;
+  ctx.beginPath();
+  if (pink) {
+    for (let i=0;i<10;i++) {
+      const angle=-Math.PI/2+i*Math.PI/5, size=outer*(i%2 ? .5 : 1);
+      const px=x+Math.cos(angle)*size, py=y+Math.sin(angle)*size;
+      if (i===0) ctx.moveTo(px,py); else ctx.lineTo(px,py);
+    }
+    ctx.closePath();
+  } else ctx.arc(x,y,outer,0,Math.PI*2);
+  ctx.fillStyle=color; ctx.fill();
+  ctx.strokeStyle=pink?"#e83d87":highlight || color===COLORS[5]?"#fff":"#182c3d";
   ctx.lineWidth=strokeWidth;
   ctx.stroke();
 }
@@ -291,7 +322,7 @@ function layoutMarkers(groups,boundaries,now) {
     for (const item of row) {
       const left=boundaries[rank], right=boundaries[rank+1], lane=left+(right-left)*(item.slot+.5)/ends.length;
       item.x=projection(lane,item.group.time-now).x;
-      item.rx=Math.min(32*item.scale,1305*(right-left)*item.scale*.45/ends.length);
+      item.rx=Math.min(32*item.scale,PLANE_WIDTH*(right-left)*item.scale*.45/ends.length);
     }
   }
   const byY=[...markers].sort((a,b)=>a.y-b.y);
@@ -315,8 +346,9 @@ function choose(group,event=null) {
   draw();
 }
 function getScoreMarkers(markers) {
+  const now=running ? Date.now() : current*1000;
   if (!viewerScores || !state || viewerScores.generatedAt!==state.generatedText ||
-      Date.now()-viewerScores.evaluatedAt>25000 || Date.now()<viewerScores.evaluatedAt-5000) return [];
+      now-viewerScores.evaluatedAt>25000 || now<viewerScores.evaluatedAt-5000) return [];
   const scores=viewerScores[selectionMode];
   const eligible=new Set(scores.filter(score=>score.unique && score.identity && state.identityCounts.get(score.identity)===1)
     .map(score=>score.identity));
@@ -390,6 +422,18 @@ function chooseConnectorAnchors(lines) {
   const points=lines.map(line=>Array.from({length:steps},(_,i)=>({
     x:line.left+line.width*(i+1)/24,y:line.bottom
   })));
+  const initial=lines.map(line=>connectorAnchors.get(line.key) ?? 4*((line.rank-1)%5+1)-1);
+  const initialPoints=initial.map((choice,i)=>points[i][choice]);
+  let clear=true;
+  for (let i=0;i<count && clear;i++) for (let j=i+1;j<count;j++) {
+    if (connectorsIntersect(initialPoints[i],lines[i].end,initialPoints[j],lines[j].end) ||
+        connectorNearAnchor(initialPoints[i],initialPoints[j],lines[j].end) ||
+        connectorNearAnchor(initialPoints[j],initialPoints[i],lines[i].end)) { clear=false; break; }
+  }
+  if (clear) {
+    connectorAnchors=new Map(lines.map((line,i)=>[line.key,initial[i]]));
+    return initialPoints;
+  }
   const costs=Array.from({length:count},()=>Array(count));
   const minimum=Array.from({length:count},()=>Array(count).fill(0));
   for (let i=0;i<count;i++) for (let j=i+1;j<count;j++) {
@@ -422,7 +466,6 @@ function chooseConnectorAnchors(lines) {
     }
     return choice;
   };
-  const initial=lines.map(line=>connectorAnchors.get(line.key) ?? 4*((line.rank-1)%5+1)-1);
   let best=improve([...initial]), bestCost=total(best);
   const baseline=lines.map(line=>4*((line.rank-1)%5+1)-1);
   const direct=lines.map((line,i)=>line.width>0
@@ -465,17 +508,85 @@ function chooseConnectorAnchors(lines) {
   connectorAnchors=new Map(lines.map((line,i)=>[line.key,best[i]]));
   return best.map((choice,i)=>points[i][choice]);
 }
+function cancelCardAnimations() {
+  if (connectorFrame!==null) cancelAnimationFrame(connectorFrame);
+  connectorFrame=null;
+  for (const animation of [...cardAnimations]) animation.cancel();
+}
+function captureCardPositions() {
+  const chart=$("score-chart"), chartRect=chart.getBoundingClientRect(), positions=[];
+  for (const id of ["scoreboard","search-results"]) {
+    for (const card of $(id).children) {
+      const rect=card.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      positions.push({card,rect,key:card.waveIdentity ? JSON.stringify([id,card.waveIdentity]) : null,
+        left:rect.left-chartRect.left+chart.scrollLeft,top:rect.top-chartRect.top});
+    }
+  }
+  return positions;
+}
+function animateCardChanges(before) {
+  if (!before) return;
+  const after=captureCardPositions();
+  if (before.length===after.length && before.every((item,i)=>item.card===after[i].card)) return;
+  cancelCardAnimations();
+  const previous=new Map(before.filter(item=>item.key).map(item=>[item.key,item]));
+  const nextKeys=new Set(after.map(item=>item.key).filter(Boolean));
+  const track=(element,keyframes,duration,remove=false)=>{
+    if (typeof element.animate!=="function") { if (remove) element.remove(); return; }
+    const animation=element.animate(keyframes,{duration,easing:"ease-out"});
+    cardAnimations.add(animation);
+    const finish=()=>{ cardAnimations.delete(animation); if (remove) element.remove(); };
+    animation.onfinish=finish;
+    animation.oncancel=finish;
+  };
+  for (const item of after) {
+    const old=item.key && previous.get(item.key);
+    if (!old) track(item.card,[{opacity:0},{opacity:1}],220);
+    else {
+      const x=old.rect.left-item.rect.left, y=old.rect.top-item.rect.top;
+      if (Math.abs(x)>.5 || Math.abs(y)>.5) {
+        track(item.card,[{transform:`translate(${x}px,${y}px)`},{transform:"translate(0,0)"}],320);
+      }
+    }
+  }
+  const chart=$("score-chart");
+  for (const item of before) {
+    if (item.key && nextKeys.has(item.key)) continue;
+    const ghost=item.card.cloneNode(true);
+    ghost.classList.add("ghost");
+    ghost.disabled=true;
+    ghost.tabIndex=-1;
+    ghost.setAttribute("aria-hidden","true");
+    Object.assign(ghost.style,{left:`${item.left}px`,top:`${item.top}px`,
+      width:`${item.rect.width}px`,height:`${item.rect.height}px`});
+    chart.append(ghost);
+    track(ghost,[{opacity:1},{opacity:0}],220,true);
+  }
+}
+function followCardAnimations(update) {
+  if (connectorFrame!==null) cancelAnimationFrame(connectorFrame);
+  connectorFrame=null;
+  if (!cardAnimations.size || !running || !active) return;
+  const step=()=>{
+    connectorFrame=null;
+    update();
+    if (cardAnimations.size && running && active) connectorFrame=requestAnimationFrame(step);
+  };
+  connectorFrame=requestAnimationFrame(step);
+}
 function createScoreCard(score,item,isSearch=false,searchMatch=false) {
     const card=document.createElement("button"), info=document.createElement("span"), number=document.createElement("span");
     const rank=document.createElement("span"), name=document.createElement("span"), area=document.createElement("span");
-    const shop=document.createElement("span"), value=document.createElement("small"), phase=document.createElement("small");
+    const shop=document.createElement("span"), phase=document.createElement("span");
     card.className=`score-card${isSearch?" search":selectionMode==="predicted"?" predicted":""}${score.pink?" pink":""}${searchMatch?" search-match":""}`;
     card.type="button";
     card.disabled=!score.unique;
+    card.waveIdentity=score.unique ? score.identity : null;
     card.addEventListener("click",()=>{
       try {
         if (!running || !active) throw new Error("図が停止中です。再開してから選択してください。");
-        window.parent.matchingWaveSelect(score.token);
+        window.parent.matchingWaveSelect(score.token,isSearch);
       } catch (error) {
         $("viewer-status").textContent=`送信できません：${error.message}`;
       }
@@ -487,26 +598,41 @@ function createScoreCard(score,item,isSearch=false,searchMatch=false) {
     info.className="score-card-info";
     number.textContent=isSearch?"検索":`${score.rank}位`;
     const rankNumber=rankIndex(score);
-    rank.textContent=rankNumber<0 ? "不明" : rankNumber<8 ? RANKS[rankNumber] : `P ${Number(score.pridePoint).toLocaleString("ja-JP")}`;
+    rank.className="score-card-rank";
+    if (rankNumber<0) {
+      rank.textContent="不明";
+    } else {
+      const badge=ViewerDomain.RANKS[rankNumber], icon=document.createElement("img"), value=document.createElement("span");
+      icon.src=badge.icon;
+      icon.alt=rankNumber<8 ? "ルビー" : `PRIDE ${RANKS[rankNumber].slice(-1)}`;
+      if (rankNumber<8) {
+        const stars="★".repeat(rankNumber+1);
+        value.textContent=`${stars.slice(0,4)}${stars.length>4 ? ` ${stars.slice(4)}` : ""}`;
+      } else {
+        value.textContent=Number(score.pridePoint).toLocaleString("ja-JP");
+      }
+      rank.append(icon,value);
+    }
     name.className="score-card-name";
     name.textContent=score.name || "名前不明";
     area.className="score-card-area";
     area.textContent=score.area || "エリア不明";
     shop.className="score-card-shop";
     shop.textContent=shop.title=score.shop || "店舗不明";
-    value.textContent=score.value===null ? "スコア不明" : `スコア ${score.value.toPrecision(4)}`;
     if (!score.unique) card.title="同名・同店舗の相手を一意に確認できないため送信できません。";
     else if (!item) card.title="円を一意に照合できないか、表示範囲外のため線を表示できません。";
     if (searchMatch) card.title=`${card.title ? `${card.title} ` : ""}検索結果に一致`;
-    info.append(number,rank,name,area,shop);
-    phase.textContent="Phase 不明";
-    card.append(info,value,phase);
+    phase.className="score-card-phase";
+    phase.textContent="Ph：不明";
+    info.append(number,rank,name,area,shop,phase);
+    card.append(info);
     return card;
 }
 function showSearchResults(markers,highlights) {
   const board=$("search-results");
+  const now=running ? Date.now() : current*1000;
   const fresh=viewerScores && state && viewerScores.generatedAt===state.generatedText &&
-    Date.now()-viewerScores.evaluatedAt<=25000 && Date.now()>=viewerScores.evaluatedAt-5000;
+    now-viewerScores.evaluatedAt<=25000 && now>=viewerScores.evaluatedAt-5000;
   const nearest=new Map();
   for (const item of markers) {
     const key=item.event.record.sourceIndex, distance=Math.abs(item.group.time-current), previous=nearest.get(key);
@@ -531,7 +657,7 @@ function showSearchResults(markers,highlights) {
   }
   return matches;
 }
-function showScoreboard(scoreMarkers,searchMarkers,highlights) {
+function showScoreboard(scoreMarkers,searchMarkers,highlights,before=null) {
   const board=$("scoreboard"), connectors=$("score-connectors"), chart=$("score-chart");
   board.hidden=!viewerLinked || scoreMarkers.length===0;
   if (board.hidden) {
@@ -548,13 +674,13 @@ function showScoreboard(scoreMarkers,searchMarkers,highlights) {
   const cards=[...board.children];
   const updatePhase=(card,record)=>{
     const phase=record?.phase, elapsed=current-phase?.anchorAtMs/1000;
-    let label="Phase 不明";
+    let label="Ph：不明";
     if (phase && Number.isFinite(elapsed) && elapsed>=0 && Number.isFinite(phase.cycleSec) && phase.cycleSec>0) {
       const nearest=Math.max(1,Math.round(elapsed/phase.cycleSec));
       const offset=Math.round(elapsed-nearest*phase.cycleSec);
-      label=`Phase ${offset>=0?"＋":"－"}${Math.abs(offset)}秒`;
+      label=`Ph：${nearest} ${offset>=0?"＋":"－"}${Math.abs(offset)}秒`;
     }
-    card.children[2].textContent=label;
+    card.querySelector(".score-card-phase").textContent=label;
   };
   scoreMarkers.forEach(({score,item},i)=>updatePhase(cards[i],item?.event?.record ||
     (score.unique ? state?.identityRecords?.get(score.identity) : null)));
@@ -564,17 +690,18 @@ function showScoreboard(scoreMarkers,searchMarkers,highlights) {
     fitScoreShops(board);
     scoreShopWidth=chart.clientWidth;
   }
+  animateCardChanges(before);
   const chartRect=chart.getBoundingClientRect(), canvasRect=canvas.getBoundingClientRect();
   const lines=scoreMarkers.flatMap(({score,item},i)=>{
     if (!item) return [];
     const rect=cards[i].getBoundingClientRect();
     return [{key:score.identity,highlighted:highlights.has(score.identity),left:rect.left-chartRect.left+chart.scrollLeft,width:rect.width,bottom:rect.bottom-chartRect.top,
-      rank:score.rank,end:{x:canvasRect.left-chartRect.left+chart.scrollLeft+item.x*canvasRect.width/canvas.width,
+      card:cards[i],rank:score.rank,end:{x:canvasRect.left-chartRect.left+chart.scrollLeft+item.x*canvasRect.width/canvas.width,
         y:canvasRect.top-chartRect.top+item.y*canvasRect.height/canvas.height}}];
   });
   const anchors=chooseConnectorAnchors(lines);
   const badgeScale=Math.max(.65,Math.min(1,canvasRect.width/850));
-  const strokes=[], highlightedStrokes=[];
+  const strokes=[], highlightedStrokes=[], lineCopies=new Map(), scoreLines=[];
   lines.forEach((entry,i)=>{
     const line=document.createElementNS("http://www.w3.org/2000/svg","line");
     line.setAttribute("x1",anchors[i].x);
@@ -584,8 +711,10 @@ function showScoreboard(scoreMarkers,searchMarkers,highlights) {
     line.setAttribute("stroke",entry.highlighted?"#d21f2b":"#2e7cff");
     line.setAttribute("stroke-width",entry.highlighted?"5":"2.5");
     (entry.highlighted?highlightedStrokes:strokes).push(line);
+    lineCopies.set(line,[line]);
+    scoreLines.push(line);
   });
-  const badgePositions=[];
+  const badgePositions=[], badgeFractions=[];
   const badges=lines.map((entry,i)=>{
     const dx=anchors[i].x-entry.end.x, dy=anchors[i].y-entry.end.y, length=Math.hypot(dx,dy);
     let best=null, bestOverlaps=Infinity;
@@ -599,6 +728,7 @@ function showScoreboard(scoreMarkers,searchMarkers,highlights) {
     }
     badgePositions.push(best);
     const {x,y}=best;
+    badgeFractions.push(length ? Math.hypot(x-entry.end.x,y-entry.end.y)/length : 0);
     const group=document.createElementNS("http://www.w3.org/2000/svg","g");
     const circle=document.createElementNS("http://www.w3.org/2000/svg","circle");
     const number=document.createElementNS("http://www.w3.org/2000/svg","text");
@@ -622,20 +752,77 @@ function showScoreboard(scoreMarkers,searchMarkers,highlights) {
     line.setAttribute("y2",canvasRect.top-chartRect.top+item.y*canvasRect.height/canvas.height);
     line.setAttribute("stroke","#d21f2b");
     line.setAttribute("stroke-width","5");
+    lineCopies.set(line,[line]);
     return line;
   });
   const halos=[...highlightedStrokes,...searchStrokes].map(line=>{
     const halo=line.cloneNode();
     halo.setAttribute("stroke","#fff");
     halo.setAttribute("stroke-width","9");
+    const copies=lineCopies.get(line);
+    copies.push(halo);
+    lineCopies.set(halo,copies);
     return halo;
   });
   connectors.replaceChildren(...strokes,...halos,...highlightedStrokes,...searchStrokes,...badges);
+  const overlay=$("score-connectors-overlay");
+  const defs=document.createElementNS("http://www.w3.org/2000/svg","defs");
+  const clip=document.createElementNS("http://www.w3.org/2000/svg","clipPath");
+  clip.setAttribute("id","connector-card-clip");
+  const clipAreas=new Map();
+  for (const card of [...cards,...searchCards]) {
+    const rect=card.getBoundingClientRect();
+    const area=document.createElementNS("http://www.w3.org/2000/svg","rect");
+    area.setAttribute("x",rect.left-chartRect.left+chart.scrollLeft);
+    area.setAttribute("y",rect.top-chartRect.top);
+    area.setAttribute("width",rect.width);
+    area.setAttribute("height",rect.height);
+    area.setAttribute("rx","7");
+    clip.append(area);
+    clipAreas.set(card,area);
+  }
+  defs.append(clip);
+  const clipped=document.createElementNS("http://www.w3.org/2000/svg","g");
+  clipped.setAttribute("clip-path","url(#connector-card-clip)");
+  for (const line of [...strokes,...halos,...highlightedStrokes,...searchStrokes]) {
+    const dotted=line.cloneNode();
+    dotted.setAttribute("stroke-dasharray","4 5");
+    dotted.setAttribute("stroke-linecap","round");
+    clipped.append(dotted);
+    lineCopies.get(line).push(dotted);
+  }
+  overlay.replaceChildren(defs,clipped);
+  const anchorFractions=lines.map((entry,i)=>entry.width ? (anchors[i].x-entry.left)/entry.width : 0);
+  followCardAnimations(()=>{
+    const bounds=chart.getBoundingClientRect();
+    const updateLine=(line,x,y)=>{
+      for (const copy of lineCopies.get(line)) { copy.setAttribute("x1",x); copy.setAttribute("y1",y); }
+    };
+    for (const [card,area] of clipAreas) {
+      const rect=card.getBoundingClientRect();
+      area.setAttribute("x",rect.left-bounds.left+chart.scrollLeft);
+      area.setAttribute("y",rect.top-bounds.top);
+    }
+    lines.forEach((entry,i)=>{
+      const rect=entry.card.getBoundingClientRect();
+      const x=rect.left-bounds.left+chart.scrollLeft+rect.width*anchorFractions[i], y=rect.bottom-bounds.top;
+      updateLine(scoreLines[i],x,y);
+      const fraction=badgeFractions[i], bx=entry.end.x+(x-entry.end.x)*fraction, by=entry.end.y+(y-entry.end.y)*fraction;
+      const [circle,number]=badges[i].children;
+      circle.setAttribute("cx",bx); circle.setAttribute("cy",by);
+      number.setAttribute("x",bx); number.setAttribute("y",by);
+    });
+    searchStrokes.forEach((line,i)=>{
+      const rect=searchCards[i].getBoundingClientRect();
+      updateLine(line,rect.left-bounds.left+chart.scrollLeft+rect.width/2,rect.bottom-bounds.top);
+    });
+  });
 }
 function draw() {
   const dark=document.documentElement.dataset.theme==="dark";
   const background=dark?"#091725":"#eaf3f7", foreground=dark?"#b9cfdf":"#29485d";
   const emphasis=dark?"#ffe68f":"#744c00";
+  $("pause-indicator").hidden=running || !state;
   ctx.clearRect(0,0,canvas.width,canvas.height);
   if (!viewerLinked) { ctx.fillStyle=background; ctx.fillRect(0,0,canvas.width,canvas.height); }
   if (!state) { text("データ取得待ち",720,350,foreground,20); return; }
@@ -659,7 +846,7 @@ function draw() {
     ctx.closePath(); ctx.fillStyle="rgba(129,82,170,.26)"; ctx.fill();
   }
   for (const boundary of new Set(boundaries)) line(projection(boundary,HORIZON),projection(boundary,0),dark?"#76a8bd":"#49798d",2);
-  for (let minutes=0;minutes*60<=HORIZON;minutes+=3) {
+  for (let minutes=0;minutes*60<=HORIZON;minutes++) {
     const a=projection(0,minutes*60), b=projection(1,minutes*60);
     line(a,b,minutes===0?emphasis:dark?"#3f596b":"#7392a1",minutes===0?4:1);
     text(minutes===0?"今":`+${minutes}分`,a.x-18,a.y+5,minutes===0?emphasis:foreground,16,"right");
@@ -669,8 +856,9 @@ function draw() {
   const ordered=[...groups.values()].sort((a,b)=>b.time-a.time || a.rank-b.rank);
   const markers=layoutMarkers(ordered,boundaries,current), scoreMarkers=getScoreMarkers(markers);
   const highlights=getSearchHighlights(scoreMarkers);
+  const before=viewerLinked && running && active && !motionPreference?.matches ? captureCardPositions() : null;
   const searchMarkers=showSearchResults(markers,highlights);
-  showScoreboard(scoreMarkers,searchMarkers,highlights);
+  showScoreboard(scoreMarkers,searchMarkers,highlights,before);
   let selectedMarker=null;
   for (const item of markers) {
     const {group,event,x,y,rx,ry}=item;
@@ -708,7 +896,8 @@ function draw() {
     text(name,x+12,y+23,"#332300",20,"left"); ctx.restore();
   }
   if (viewerLinked && viewerScores) {
-    const fresh=Date.now()-viewerScores.evaluatedAt<=25000 && Date.now()>=viewerScores.evaluatedAt-5000;
+    const now=running ? Date.now() : current*1000;
+    const fresh=now-viewerScores.evaluatedAt<=25000 && now>=viewerScores.evaluatedAt-5000;
     $("viewer-status").textContent=viewerScores.generatedAt!==state.generatedText
       ? "Viewerと図のデータ世代が一致しないため吹き出しを非表示にしています。"
       : fresh
@@ -771,12 +960,14 @@ function showStatus() {
 function setRunning(enabled) {
   const wasRunning=running;
   running=enabled;
+  if (!running || !active) cancelCardAnimations();
   if (viewerLinked && running && !wasRunning) {
     viewerScores=null; window.waveRevision++;
     $("viewer-status").textContent="Viewerの最新データ・評価を待っています。";
   }
-  $("toggle").textContent=running?"■ STOP":"▶ WAVING";
+  $("toggle").textContent=running?"|| Pause":"▶ WAVING";
   $("toggle").setAttribute("aria-pressed",String(running));
+  canvas.setAttribute("aria-label",`公開データから仮定したランク別の予測タイミング。奥が未来、手前が現在。${running?"動作中":"一時停止中"}`);
   if (timer!==null) clearInterval(timer);
   if (refreshTimer!==null) clearInterval(refreshTimer);
   timer=null; refreshTimer=null;
@@ -814,6 +1005,7 @@ if (viewerLinked) {
     for (const color of ["yellow","pink"]) {
       const value=info[color];
       $(`phase-${color}`).textContent=`${Math.round(value.applied)}秒`;
+      $(`phase-${color}-summary`).textContent=`${Math.round(value.applied)}秒`;
       $(`phase-${color}-info`).textContent=`自動学習 ${Math.round(value.automatic)}秒 ／ 反映済 ${Math.round(value.committed)}秒 ／ 未反映 ${Math.round(value.pending)}秒`;
       $(`phase-${color}-reset`).textContent=`学習値（${Math.round(value.automatic)}秒）に戻す`;
       $(`phase-${color}-reset`).disabled=value.committed===0 && value.pending===0;
@@ -859,6 +1051,7 @@ if (viewerLinked) {
     setRunning(running);
   };
   $("selection-mode").hidden=false;
+  window.getWaveSelectionMode=()=>selectionMode;
   $("selection-mode").addEventListener("click",event=>{
     const button=event.target.closest("button[data-mode]");
     if (!button) return;
@@ -872,7 +1065,7 @@ if (viewerLinked) {
   $("status").textContent="▶ WAVINGで図を表示します。";
   $("viewer-status").hidden=false;
   $("viewer-status").textContent="WAVINGで候補評価を開始します。";
-  $("source-note").textContent="Viewerと同じ公開データ・記録由来候補と採点を使用します。WAVING中はViewerに切り替えても候補を定期評価し、STOPで停止します。検索結果が表示中の10人に含まれる場合は赤い太枠で強調します。それ以外は波内の相手を緑色の吹き出しに赤い枠で表示します。検索対象の円には白縁の赤い線を引きます。評価済みの相手にはスコアを表示し、未評価または一意に照合できない場合はスコア不明と表示します。Phaseズレは表示時刻から最も近い1周期目以降の予測時刻との差で、＋は経過、－は到来前です。基点・周期が不明な場合は不明と表示します。同名・同店舗で一意に照合できない場合は別々に表示します。Phaseの手動補正は端末に保存され、反映ボタンで反映済み補正に加わります。学習値に戻すボタンは反映済み・未反映の手動補正を消し、自動学習値に戻します。Recorder内では吹き出しを押すと対戦情報に反映します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。";
+  $("source-note").textContent="Viewerと同じ公開データ・記録由来候補と採点を使用します。WAVING中はViewerに切り替えても候補を定期評価し、Pauseで停止します。検索結果が表示中の10人に含まれる場合は赤い太枠で強調します。それ以外は波内の相手を緑色の吹き出しに赤い枠で表示します。検索対象のマーカーには白縁の赤い線を引きます。吹き出しの周期数とPhaseズレは表示時刻から最も近い1周期目以降の予測に対応し、＋は経過、－は到来前です。基点・周期が不明な場合は不明と表示します。予測は1～4周期目をそれぞれ色分けし、5周期目以降は黒で表示します。Pink管理対象は星形にし、塗りをLastUpdateまたは周期の色にします。同名・同店舗で一意に照合できない場合は別々に表示します。Phaseの手動補正は端末に保存され、反映ボタンで反映済み補正に加わります。学習値に戻すボタンは反映済み・未反映の手動補正を消し、自動学習値に戻します。Recorder内では吹き出しを押すと対戦情報に反映します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。";
   window.acceptViewerSnapshot=({dataset,scores,message})=>{
     if (!running || !active) return false;
     if (dataset) {
@@ -890,6 +1083,12 @@ window.setWaveTheme=theme=>{
   document.documentElement.dataset.theme=theme;
   draw();
 };
+function wavePlaneContains(x,y) {
+  const far=projection(0,HORIZON), near=projection(0,0);
+  if (y<far.y || y>near.y) return false;
+  const seconds=(near.y-y)/480*HORIZON;
+  return x>=projection(0,seconds).x && x<=projection(1,seconds).x;
+}
 canvas.addEventListener("click",event=>{
   const rect=canvas.getBoundingClientRect(), x=(event.clientX-rect.left)*canvas.width/rect.width, y=(event.clientY-rect.top)*canvas.height/rect.height;
   const hit=hitboxes.reduce((best,p)=>{
@@ -897,8 +1096,12 @@ canvas.addEventListener("click",event=>{
     return distance<=1 && (!best || distance<best.distance) ? {group:p.group,event:p.event,distance} : best;
   },null);
   if (hit) choose(hit.group,hit.event);
+  else if (state && wavePlaneContains(x,y)) $("toggle").click();
 });
 window.addEventListener("resize",draw);
+motionPreference?.addEventListener?.("change",event=>{
+  if (event.matches) { cancelCardAnimations(); draw(); }
+});
 setRunning(running);
 if (!viewerLinked) refresh();
 </script>
