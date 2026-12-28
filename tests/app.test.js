@@ -40,6 +40,24 @@ const ViewerMatching = require('../0500_matching.js');
 const ViewerUI = require('../0600_ui.js');
 const ViewerApp = require('../0700_app.js');
 
+test('configured update monitoring covers each six-minute window with exclusive end', () => {
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'update_watch_config.json'), 'utf8'));
+  const previous = ViewerApp.State.updateWatchConfig;
+  try {
+    ViewerApp.applyUpdateWatchConfigJson(config);
+    assert.equal(ViewerApp.State.updateWatchConfig.intervalSeconds, 15);
+    for (const startMinute of [4, 19, 34, 49]) {
+      const start = Date.parse('2026-12-28T18:00:00+09:00') + startMinute * 60_000;
+      assert.equal(ViewerApp.isWithinUpdateWatchWindow(start - 1), false);
+      assert.equal(ViewerApp.isWithinUpdateWatchWindow(start), true);
+      assert.equal(ViewerApp.isWithinUpdateWatchWindow(start + 6 * 60_000 - 1), true);
+      assert.equal(ViewerApp.isWithinUpdateWatchWindow(start + 6 * 60_000), false);
+    }
+  } finally {
+    ViewerApp.State.updateWatchConfig = previous;
+  }
+});
+
 test('record integration derives Pink, area history and missing candidates from saved matches', () => {
   const now = Date.parse('2026-12-07T03:00:00+09:00');
   const first = Date.parse('2026-12-06T04:00:00+09:00');

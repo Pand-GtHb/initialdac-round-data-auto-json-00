@@ -37,40 +37,12 @@ jobs:
           echo "Latest round = $ROUND"
           echo "round=$ROUND" >> $GITHUB_OUTPUT
 
-      # ▼ ③ 全エリア JSON を並列取得
-      - name: Fetch JSON (parallel 20) with failure tracking
+      # ▼ ③ 最新世代の全エリア JSON を並列取得
+      - name: Fetch latest area JSON with retries
+        env:
+          ROUND: ${{ steps.round.outputs.round }}
         run: |
-          mkdir -p tmp
-          export ROUND=${{ steps.round.outputs.round }}
-          FAILED_AREAS=""
-          SUCCESS_COUNT=0
-          FAIL_COUNT=0
-
-          seq 0 62 | xargs -I{} -P 20 sh -c '
-            AREA={}
-            URL="https://initiald.sega.jp/inidac/json/ranking/v1/roundPoint/rp_round-${ROUND}_area-${AREA}.json"
-            OUT="tmp/area-${AREA}.json"
-
-            echo "Fetching area $AREA..."
-
-            if curl -f -s "$URL" -o "$OUT"; then
-              echo "✓ OK: area $AREA"
-            else
-              echo "{}" > "$OUT"
-              echo "✗ FAILED: area $AREA → {} に置換"
-              echo "$AREA" >> tmp/failed_areas.txt
-            fi
-          '
-
-          # 失敗したエリアをカウント
-          if [ -f tmp/failed_areas.txt ]; then
-            FAIL_COUNT=$(wc -l < tmp/failed_areas.txt)
-            FAILED_AREAS=$(tr '\n' ',' < tmp/failed_areas.txt | sed 's/,$//')
-            echo "⚠ Failed areas: $FAILED_AREAS ($FAIL_COUNT / 63)"
-          fi
-
-          SUCCESS_COUNT=$(find tmp -name 'area-*.json' -type f | wc -l)
-          echo "📊 Fetched $SUCCESS_COUNT / 63 areas successfully"
+          node tools/fetch-ranking-areas.js
 
       # ▼ ④ JSON統合・検証
       - name: Merge & Validate JSON
