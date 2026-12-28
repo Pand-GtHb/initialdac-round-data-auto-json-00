@@ -102,15 +102,15 @@ test("MW status shows generation and displayed times with formatted counts", () 
   vm.runInContext(html.slice(start, end) + "\nshowStatus();", context);
   assert.equal(status.children[0].textContent, "評価データ：");
   assert.equal(status.children[1].textContent, "26年12月25日（金）");
-  assert.equal(status.children[2].children[0].textContent, "09:16:03");
-  assert.equal(status.children[2].children[1], "　対象 23件 / 全3,442件");
-  assert.equal(status.children[3].textContent, "表示データ：");
-  assert.equal(status.children[4].textContent, "");
-  assert.equal(status.children[5].children[0].textContent, "09:32:03");
-  assert.equal(status.children[5].children[1], "　データとの差 16分");
+  assert.equal(status.children[2].textContent, "09:16:03");
+  assert.equal(status.children[3].textContent, "対象 23件");
+  assert.equal(status.children[4].textContent, "表示データ：");
+  assert.equal(status.children[5].textContent, "");
+  assert.equal(status.children[6].textContent, "09:32:03");
+  assert.equal(status.children[7].textContent, "データとの差 16分");
   context.current = generated + 24 * 3600;
   context.showStatus();
-  assert.equal(status.children[4].textContent, "26年12月26日（土）");
+  assert.equal(status.children[5].textContent, "26年12月26日（土）");
 });
 
 test("MW marker layout handles populations exceeding the argument limit", () => {
@@ -129,6 +129,30 @@ test("MW marker layout handles populations exceeding the argument limit", () => 
   assert.equal(markers.length, groups.length);
   assert.equal(markers[0].event.record.id, 0);
   assert.equal(markers.at(-1).event.record.id, groups.length - 1);
+});
+
+test("Pink markers are larger when space permits and remain separated in crowded lanes", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const source = html.slice(html.indexOf("function layoutMarkers("), html.indexOf("function choose("));
+  const context = vm.createContext({
+    RANKS: [0], PLANE_WIDTH: 100,
+    projection: (lane, seconds) => ({ x: lane * 100, y: seconds * 100, scale: 1 })
+  });
+  vm.runInContext(source, context);
+  const event = (id, pink) => ({ cycle: 1, record: { id, pink } });
+  const group = events => ({ rank: 0, time: 0, events });
+  const radius = item => Math.min(item.rx, item.ry);
+  const normal = context.layoutMarkers([group([event(1, false)])], [0, 1], 0)[0];
+  const pink = context.layoutMarkers([group([event(2, true)])], [0, 1], 0)[0];
+  assert.equal(radius(pink), radius(normal) * 1.8);
+
+  const crowded = context.layoutMarkers([group([event(1, false), event(2, true), event(3, false), event(4, true)])], [0, 1], 0);
+  for (let i = 0; i < crowded.length; i++) {
+    for (let j = i + 1; j < crowded.length; j++) {
+      const a = crowded[i], b = crowded[j];
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= radius(a) + radius(b));
+    }
+  }
 });
 
 test("embedded MW leaves its canvas background transparent while standalone retains a background", () => {
@@ -491,7 +515,7 @@ test("検索候補が10人に含まれなくても対応する円へ線を表示
     $: id => elements[id], viewerLinked: true, scoreCardsSignature: "", scoreShopWidth: -1,
     selectionMode: "byScore", state: null, current: 100, canvas: { width: 1000, height: 500,
       getBoundingClientRect: () => ({ left: 10, top: 100, width: 500, height: 250 }) },
-    document: { createElementNS: () => node() }, fitScoreShops() {}, animateCardChanges() {}, followCardAnimations() {},
+    document: { createElementNS: () => node() }, fitScoreShops() {}, fitScoreHeadings() {}, animateCardChanges() {}, followCardAnimations() {},
     chooseConnectorAnchors: () => []
   };
   vm.runInNewContext(source, context);
@@ -503,6 +527,11 @@ test("検索候補が10人に含まれなくても対応する円へ線を表示
   assert.deepEqual(connectors.children[1].attrs,
     { x1: 70, y1: 40, x2: 200, y2: 180, stroke: "#d21f2b", "stroke-width": "5" });
   assert.equal(overlay.children[1].children[1].attrs["stroke-dasharray"], "4 5");
+  context.showScoreboard([], [{ score: { sourceIndex: 2 }, item: { x: 400, y: 200, event: { record: { pink: true } } } }], new Set());
+  assert.equal(connectors.children[0].attrs.stroke, "#fff");
+  assert.equal(connectors.children[1].attrs.stroke, "#e83d87");
+  assert.equal(connectors.children[1].attrs["stroke-width"], "5");
+  assert.equal(overlay.children[1].children[1].attrs.stroke, "#e83d87");
   context.showScoreboard([], [], new Set());
   assert.equal(connectors.children.length, 0);
 });
@@ -658,6 +687,53 @@ test("名前は表示幅に収まるよう縮小し、幅が戻れば元の大�
   name.clientWidth = 140;
   context.fitScoreNames(board);
   assert.equal(name.style.fontSize, "");
+});
+
+test("固定幅の見出しでPRIDEは幅変更時のみ再計測し、Phaseを残り幅に収める", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const source = html.slice(html.indexOf("const headingFits="), html.indexOf("function connectorsIntersect("));
+  let prideReads = 0, textReads = 0;
+  const pride = { style: {}, getBoundingClientRect: () => { prideReads++; return { width: 80 }; } };
+  const rank = { querySelector: () => pride, getBoundingClientRect: () => ({ width: 40 }) };
+  const phase = { style: {}, clientWidth: 50, textContent: "Ph：1 ＋60秒" };
+  const heading = {
+    clientWidth: 200,
+    querySelector: selector => selector === ".score-card-rank-value" ? rank : phase
+  };
+  const context = {
+    window: { innerWidth: 390 },
+    ctx: { save() {}, restore() {}, measureText: text => { textReads++; return { width: text.length * 10 }; } },
+    getComputedStyle: element => ({ font: "bold 18px sans-serif", fontSize: element === pride ? "20px" : "18px" })
+  };
+  vm.runInNewContext(source, context);
+  const board = { querySelectorAll: () => [heading] };
+  context.fitScoreHeadings(board);
+  assert.ok(Math.abs(parseFloat(pride.style.fontSize) - 9.9) < 1e-10);
+  assert.ok(parseFloat(phase.style.fontSize) < 18);
+  context.fitScoreHeadings(board);
+  assert.equal(prideReads, 1);
+  assert.equal(textReads, 1);
+  phase.textContent = "Ph：1 ＋61秒";
+  context.fitScoreHeadings(board);
+  assert.equal(prideReads, 1);
+  assert.equal(textReads, 2);
+  heading.clientWidth = 300;
+  phase.clientWidth = 200;
+  context.fitScoreHeadings(board);
+  assert.equal(prideReads, 2);
+  assert.equal(phase.style.fontSize, "");
+  phase.textContent = "Ph：12345678901234567890 ＋123456789秒";
+  context.fitScoreHeadings(board);
+  assert.ok(parseFloat(phase.style.fontSize) < 18);
+  phase.textContent = "Ph：不明";
+  context.fitScoreHeadings(board);
+  assert.equal(phase.style.fontSize, "");
+  context.window.innerWidth = 601;
+  context.fitScoreHeadings(board);
+  assert.equal(prideReads, 3);
+  heading.clientWidth = 0;
+  context.fitScoreHeadings(board);
+  assert.equal(prideReads, 3);
 });
 
 test("1～4周期は個別の色、5周期以降は共通の色にする", () => {
@@ -889,13 +965,19 @@ test("吹き出しは再描画後も選択でき、引き出し線を維持す�
     RANKS: ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "P-A", "P-B", "P-C", "P-D", "P-E", "P-F", "P-G"],
     ViewerDomain: require("../0200_domain.js"), shortenShop: value => value,
     chooseConnectorAnchors: lines => lines.map(line => ({ x: line.left + 10, y: line.bottom })),
-    fitScoreNames() {}, fitScoreShops() {}, animateCardChanges() {}, followCardAnimations(fn) { follow = fn; }
+    fitScoreNames() {}, fitScoreShops() {}, fitScoreHeadings() {}, animateCardChanges() {}, followCardAnimations(fn) { follow = fn; }
   };
   vm.runInNewContext(source, context);
   const markers = [{ score: { token: "1", identity: "player", rank: 1, name: "相手", shop: "店舗", value: 1, unique: true },
     item: { x: 100, y: 200, event: { record: { phase: { anchorAtMs: 100000, cycleSec: 30 } } } } }];
   context.showScoreboard(markers, [], new Set());
   const card = board.children[0];
+  const info = card.children[0], heading = info.children[0];
+  assert.equal(heading.className, "score-card-heading");
+  assert.deepEqual(heading.children.map(child => child.className),
+    ["score-card-number", "score-card-rank", "score-card-phase"]);
+  assert.equal(heading.children[0].textContent, "1位");
+  assert.equal(info.children.length, 4);
   context.showScoreboard(markers, [], new Set());
   assert.equal(board.children[0], card);
   assert.equal(svg.children.length, 2);
@@ -936,18 +1018,31 @@ test("吹き出しは再描画後も選択でき、引き出し線を維持す�
   assert.equal(svg.children[2].attrs.stroke, "#d21f2b");
   assert.equal(svg.children[2].attrs["stroke-width"], "5");
   assert.equal(board.children[1].querySelector(".score-card-phase").textContent, "Ph：不明");
+  markers[0].score.pink = true;
+  markers[0].item.event.record.pink = true;
+  context.showScoreboard(markers, [], new Set());
+  assert.equal(svg.children[0].attrs.stroke, "#e83d87");
+  assert.equal(svg.children[0].attrs["stroke-width"], "2.5");
+  assert.equal(overlay.children[1].children[0].attrs.stroke, "#e83d87");
+  context.showScoreboard(markers, [], new Set(["player"]));
+  assert.equal(svg.children[0].attrs.stroke, "#fff");
+  assert.equal(svg.children[1].attrs.stroke, "#e83d87");
+  assert.equal(svg.children[1].attrs["stroke-width"], "5");
   context.state = { identityRecords: new Map([["player", markers[0].item.event.record]]) };
   context.showScoreboard([{ score: markers[0].score, item: null }], [], new Set());
   assert.equal(board.children[0].querySelector(".score-card-phase").textContent, "Ph：1 ＋5秒");
   context.showScoreboard([{ score: { ...markers[0].score, unique: false }, item: null }], [], new Set());
   assert.equal(board.children[0].querySelector(".score-card-phase").textContent, "Ph：不明");
-  const ruby = context.createScoreCard({ ...markers[0].score, testRank: 5 }, markers[0].item, true);
-  const rubyRank = ruby.querySelector(".score-card-rank");
-  assert.equal(rubyRank.children[0].src, context.ViewerDomain.RANKS[5].icon);
-  assert.equal(rubyRank.children[1].textContent, "★★★★ ★★");
+  for (const [rank, rows] of [[3, ["★★★★"]], [4, ["★★★★", "★"]], [5, ["★★★★", "★★"]], [7, ["★★★★", "★★★★"]]]) {
+    const ruby = context.createScoreCard({ ...markers[0].score, testRank: rank }, markers[0].item, true);
+    const rubyRank = ruby.querySelector(".score-card-rank");
+    assert.equal(rubyRank.children[0].src, context.ViewerDomain.RANKS[rank].icon);
+    assert.deepEqual(rubyRank.children[1].children.map(child => child.textContent), rows);
+  }
   const pride = context.createScoreCard({ ...markers[0].score, testRank: 14, pridePoint: 150000 }, markers[0].item, true);
   const prideRank = pride.querySelector(".score-card-rank");
   assert.equal(prideRank.children[0].src, context.ViewerDomain.RANKS[14].icon);
-  assert.equal(prideRank.children[1].textContent, "150,000");
+  assert.equal(prideRank.children[1].children[0].textContent, "150,000");
+  assert.match(prideRank.children[1].className, /score-card-pride/);
   assert.equal(pride.children.length, 1);
 });
