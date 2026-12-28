@@ -846,12 +846,16 @@ function ensureAreaSummaryStyles() {
       font-size: clamp(10px, 3vw, 12px);
     }
 
-    #unmatchedMemoBtn { margin-left: 4px; }
+    #unmatchedMemoBtn { margin-left: auto; }
 
-    #myRankSelect,
-    #searchInput {
+    #myRankSelect {
       box-sizing: border-box;
       height: 36px;
+    }
+
+    #searchInput {
+      box-sizing: border-box;
+      height: 60px;
     }
 
     #logExportDate {
@@ -868,9 +872,9 @@ function ensureAreaSummaryStyles() {
       gap: 8px 14px;
       margin: 0 0 12px;
       padding: 8px 10px;
-      border: 1px solid #e5e7eb;
-      border-radius: 8px;
-      background: #f8fafc;
+      border: 1px solid rgba(148,163,184,0.45);
+      border-radius: 12px;
+      background: rgba(255,255,255,0.92);
     }
 
     .area-summary-legend-item {
@@ -879,7 +883,7 @@ function ensureAreaSummaryStyles() {
       gap: 6px;
       font-size: 12px;
       white-space: nowrap;
-      color: #334155;
+      color: #173044;
     }
 
     .area-summary-legend-swatch {
@@ -902,9 +906,10 @@ function ensureAreaSummaryStyles() {
       display: inline-block;
       margin: 8px 0 8px 0;
       background: rgba(255,255,255,0.92);
+      color: #173044;
       border: 1px solid rgba(148,163,184,0.45);
-      border-radius: 999px;
-      padding: 6px 16px;
+      border-radius: 12px;
+      padding: 6px 10px;
     }
 
     /*

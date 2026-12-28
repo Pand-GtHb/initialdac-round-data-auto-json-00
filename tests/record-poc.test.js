@@ -260,6 +260,21 @@ test("Viewer replacement applies only after confirmation and skips confirmation 
   assert.equal(empty.context.state.draft.values.opponent, "新しい相手");
 });
 
+test("Viewer phase evidence is attached to the draft only after accepted application and is undoable", async () => {
+  const startedAt = new Date("2026-12-07T12:00:00+09:00");
+  const evidence = { requestId: "request", name: "相手", shop: "所属店",
+    evaluatedAt: startedAt.getTime() - 1000, lastUpdateAt: startedAt.getTime() - 690000 };
+  const fixture = viewerPasteFixture({}, true);
+  const before = structuredClone(fixture.context.state.draft);
+  const applied = await fixture.context.applyPastedText("★★★★\t相手\t東京都\t所属店", startedAt, "request", evidence);
+  assert.equal(applied, true);
+  const after = fixture.context.state.draft;
+  assert.deepEqual(after.phaseEvidence, evidence);
+  assert.equal(M.undoDraftApplication(after, before, after).draft.phaseEvidence, undefined);
+  await fixture.context.applyPastedText("★★★★\t相手\t東京都\t所属店", startedAt, null);
+  assert.equal(fixture.context.state.draft.phaseEvidence, undefined);
+});
+
 test("Viewer snapshot includes only identifiable saved matches in the current JST game day", () => {
   const saved = (name, date, time, card, extra = {}) => ({
     ...record({ opponent: name, homeShop: "旧店", battleArea: "東京都", date, card,
@@ -278,7 +293,7 @@ test("Viewer snapshot includes only identifiable saved matches in the current JS
     { "旧店": "新店" }, Date.parse("2026-12-07T02:00:00+09:00"));
   assert.equal(snapshot.day, "2026-12-06");
   assert.equal(snapshot.myRankKey, "R4");
-  assert.deepEqual(Object.keys(snapshot), ["day", "myRankKey", "matches"]);
+  assert.deepEqual(Object.keys(snapshot), ["day", "myRankKey", "matches", "phaseLearning"]);
   assert.deepEqual(snapshot.matches.map(item => item.name), ["開始", "別カード", "時刻なし", "不明"]);
   assert.deepEqual(snapshot.matches[0], {
     name: "開始", shop: "新店", rank: "PRIDE", rankKey: "P_C", pridePoint: "500", area: "東京都",
@@ -381,6 +396,54 @@ test("Viewer snapshot does not substitute edit times for missing or mismatched m
   assert.equal(snapshot.matches[0].area, "大阪府");
   assert.deepEqual(Object.keys(snapshot.matches[0]),
     ["name", "shop", "rank", "rankKey", "pridePoint", "area", "at"]);
+});
+
+test("saved phase evidence follows exact identity, time, aliases and master finalization", () => {
+  const date = "2026-12-07";
+  const at = Date.parse(`${date}T12:00:00+09:00`);
+  const evidence = { requestId: "request-1", name: "相手", shop: "旧店",
+    evaluatedAt: at - 1000, lastUpdateAt: at - 680000 };
+  const draft = record({ opponent: "相手", homeShop: "新店", date });
+  draft.opponentConfirmedAt = `${date}T12:00:00+09:00`;
+  const saved = M.attachPhaseEvidence(draft, evidence, { "旧店": "新店" });
+  const prior = { ...record({ opponent: "相手", homeShop: "新店", date }),
+    opponentConfirmedAt: `${date}T11:48:00+09:00` };
+  const unknownTime = record({ opponent: "相手", homeShop: "新店", date });
+  const options = { myRank: "ルビー", myStars: "★★★★★★★" };
+  const snapshot = records => M.viewerSnapshot(records, options, { "旧店": "新店" }, at + 1000);
+  const backup = { schema: 1, records: [saved], draft: M.newDraft(), settings: structuredClone(M.defaultSettings) };
+  const restored = M.validateBackup(JSON.parse(JSON.stringify(backup)));
+  assert.deepEqual(restored.records[0].phaseEvidence, evidence);
+  assert.equal(M.mergeImportCsv([], M.toImportCsv([saved])).records[0].phaseEvidence, undefined);
+  assert.deepEqual(snapshot([prior, saved, unknownTime]).phaseLearning, {
+    yellow: [{ at, anchor: evidence.lastUpdateAt }],
+    pink: [{ at, anchor: at - 720000 }]
+  });
+  const duplicate = { ...structuredClone(saved), id: "another-record" };
+  assert.deepEqual(snapshot([saved, duplicate]).phaseLearning, { yellow: [], pink: [] });
+  assert.deepEqual(snapshot([{ ...saved, phaseEvidence: { ...evidence, evaluatedAt: at + 1000 } }])
+    .phaseLearning.yellow, []);
+  assert.deepEqual(snapshot([{ ...saved, opponentConfirmedAt: undefined }]).phaseLearning.yellow, []);
+  const changed = M.editAppRecord([saved], saved.id, { homeShop: "別店" }, new Date(at).toISOString());
+  assert.deepEqual(snapshot(changed).phaseLearning.yellow, []);
+  assert.throws(() => M.attachPhaseEvidence(draft, { ...evidence, shop: "別店" }, {}), /一致/);
+  assert.throws(() => M.attachPhaseEvidence(draft, { ...evidence, extra: "invalid" }, {}), /不正/);
+  assert.equal(M.attachPhaseEvidence(saved, null).phaseEvidence, undefined);
+
+  saved.temporaryNo = "20261207-A-001";
+  const official = { ...record({ opponent: "相手", homeShop: "新店", date }),
+    id: "excel-datano:1", temporaryNo: saved.temporaryNo,
+    opponentConfirmedAt: saved.opponentConfirmedAt };
+  const data = records => ({ schema: 1, masterType: "OPPONENT_Master", records });
+  const finalized = M.replaceHistory([saved], data([official])).records;
+  assert.deepEqual(finalized[0].phaseEvidence, evidence);
+  assert.deepEqual(snapshot(finalized).phaseLearning.yellow, [{ at, anchor: evidence.lastUpdateAt }]);
+  const previousOfficial = { ...official };
+  delete previousOfficial.temporaryNo;
+  assert.deepEqual(M.replaceHistory([previousOfficial, saved], data([official])).records[0].phaseEvidence, evidence);
+  const corrected = { ...official, values: { ...official.values, homeShop: "別店" } };
+  assert.equal(M.replaceHistory(finalized, data([corrected])).records[0].phaseEvidence, undefined);
+  assert.equal(M.replaceHistory(finalized, data([])).records.length, 0);
 });
 
 test("win rates round to integers and count all historical matches without mutating records", () => {
@@ -651,6 +714,55 @@ test("history date filter includes formal and provisional matches before paginat
   assert.equal(result.total, 2);
   assert.equal(result.page, 0);
   assert.equal(M.recordHistoryPage(records, "missing", 0, "", "", date).total, 0);
+});
+
+test("saved history renders one search and recalculates when invalid filters are cleared", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf("  function renderSavedRecords() {");
+  const end = source.indexOf("  function changeHistoryPage(", start);
+  assert.ok(start >= 0 && end > start);
+  const alice = record({ opponent: "Alice", card: "A", date: "2026-12-27", note: "needle" });
+  const bob = record({ opponent: "Bob", card: "B", date: "2026-12-27", note: "needle" });
+  const elements = new Map([
+    ["savedRecords", { open: true }],
+    ["search", { value: "needle" }],
+    ["recordList", { firstElementChild: null, replaceChildren(wrapper) { this.wrapper = wrapper; } }]
+  ]);
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, { hidden: false, textContent: "", disabled: false });
+    return elements.get(id);
+  };
+  const historyDateFilter = { value: "2026-12-27" };
+  const historyOpponentFilter = { value: "Alice" };
+  const historyCardFilter = { value: "A" };
+  const historyOpponentSearch = { value: "" };
+  let calls = 0, rendered;
+  const context = vm.createContext({
+    state: { records: [alice, bob] }, resetComplete: false, historyPage: 0,
+    historyDateFilter, historyOpponentFilter, historyCardFilter, historyOpponentSearch,
+    historyOpponentOptions: { hidden: true }, historyOpponentControls: {}, historyOpponentToggle: {},
+    M: { ...M, recordHistoryPage(...args) { calls++; return M.recordHistoryPage(...args); } },
+    $: element, document: { activeElement: null },
+    updateColumnFilter(select, rows, key) {
+      if (select.value && !rows.some(row => row.values[key] === select.value)) select.value = "";
+    },
+    recordsTable(rows) { rendered = rows; return { scrollLeft: 0 }; }
+  });
+  vm.runInContext(source.slice(start, end), context);
+  context.renderSavedRecords();
+  assert.equal(calls, 1);
+  assert.deepEqual(Array.from(rendered), [alice]);
+  element("search").value = "Bob";
+  calls = 0;
+  context.renderSavedRecords();
+  assert.equal(calls, 2);
+  assert.equal(historyOpponentFilter.value, "");
+  assert.equal(historyCardFilter.value, "");
+  assert.deepEqual(Array.from(rendered), [bob]);
+  element("savedRecords").open = false;
+  calls = 0;
+  context.renderSavedRecords();
+  assert.equal(calls, 0);
 });
 
 test("history pagination preserves newest-first order and clamps the last page", () => {
@@ -1214,6 +1326,16 @@ test("player suggestions retain edit-time tie breaks, shop aliases and timestamp
   assert.equal(suggestions[0], second.values);
   assert.throws(() => M.playerSuggestions([first, { ...second, opponentConfirmedAt: "invalid" }], "ABC", aliases),
     /対戦時刻の形式が不正/);
+});
+
+test("history and suggestions preserve newest input order for equal timestamps", () => {
+  const first = { ...record({ date: "2026-12-10", team: "旧" }), updatedAt: "2026-12-10T12:00:00Z" };
+  const second = { ...record({ date: "2026-12-10", team: "新" }), updatedAt: first.updatedAt };
+  const rows = [first, record({ opponent: "別人" }), second];
+  const original = rows.slice();
+  assert.deepEqual(M.findHistory(rows, first.values, {}).map(item => item.id), [second.id, first.id]);
+  assert.equal(M.playerSuggestions(rows, "ABC", {})[0].team, "新");
+  assert.deepEqual(rows, original);
 });
 
 test("card slot picker selects garage and manufacturer-grouped vehicles by ID", () => {

@@ -259,6 +259,7 @@
       pinkTargets: targetState?.pinkTargets || {},
       encounterHistory: targetState?.encounterHistory || {},
       phaseAdjust: targetState?.phaseAdjust || { yellow: 0, pink: 0 },
+      phaseLearningBase: targetState?.phaseLearningBase ?? null,
       pinkCycleState: targetState?.pinkCycleState ?? null,
       yellowSamples: targetState?.yellowSamples || [],
       savedAt: Date.now()
@@ -316,6 +317,13 @@
 
         if (Array.isArray(parsed?.yellowSamples)) {
           targetState.yellowSamples = parsed.yellowSamples;
+        }
+        if (parsed?.phaseLearningBase !== undefined && parsed.phaseLearningBase !== null) {
+          if (!Number.isFinite(parsed.phaseLearningBase.yellow) ||
+              !Number.isFinite(parsed.phaseLearningBase.pink)) {
+            throw new Error("Phase学習の基準値が不正です");
+          }
+          targetState.phaseLearningBase = parsed.phaseLearningBase;
         }
         targetState.pinkCycleState = parsed?.pinkCycleState ?? null;
       }

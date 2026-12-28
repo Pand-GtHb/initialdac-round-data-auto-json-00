@@ -71,7 +71,7 @@
     if (source.meta?.schemaVersion !== 1) invalid("meta.schemaVersion must be 1");
     if (typeof source.meta.version !== "string" || !source.meta.version.trim()) invalid("meta.version is required");
     const defaults = {
-      viewerDefaults: { filterMinutes: 120, myRankKey: "R7" },
+      viewerDefaults: { filterMinutes: 60, myRankKey: "R7" },
       historical: {
         reliabilityK: HISTORICAL_RELIABILITY_K,
         candidateCountAlpha: HISTORICAL_CANDIDATE_COUNT_ALPHA,
@@ -1116,8 +1116,13 @@
     if (!scoringConfig?.candidateSelection?.slotAllocation?.threeGroupEnabled ||
         !/^R[67]$/.test(viewerTier)) return null;
     const quotas = viewerTier === "R6" ? [4, 2, 2] : [3, 1, 4];
+    const capacities = { lower: 0, same: 0, higher: 0 };
+    candidates.forEach(candidate => {
+      const bucket = getThreeGroupBucket(candidate.__rankKey, viewerTier);
+      if (bucket !== "outside-normal") capacities[bucket]++;
+    });
     return ["lower", "same", "higher"].map((bucket, index) => {
-      const capacity = candidates.filter(p => getThreeGroupBucket(p.__rankKey, viewerTier) === bucket).length;
+      const capacity = capacities[bucket];
       return { bucket, viewerTier, selectionPolicy: "three-group",
         requestedSlots: quotas[index], slots: Math.min(capacity, quotas[index]),
         capacity, probability: quotas[index] / 8, rawQuota: quotas[index] };

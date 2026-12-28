@@ -1871,12 +1871,17 @@
     const query = $("search").value.trim();
     updateColumnFilter(historyDateFilter, state.records, "date");
     const date = historyDateFilter.value;
-    const searchRows = M.recordHistoryPage(state.records, query, 0, "", "", date).searchRows;
+    const selectedOpponent = historyOpponentFilter.value;
+    const selectedCard = historyCardFilter.value;
+    const opponentQuery = historyOpponentSearch.value.trim();
+    let result = M.recordHistoryPage(state.records, query, historyPage, selectedOpponent, selectedCard, date, opponentQuery);
+    const searchRows = result.searchRows;
     updateColumnFilter(historyOpponentFilter, searchRows, "opponent");
     if (!historyOpponentOptions.hidden) renderHistoryOpponentOptions();
     updateColumnFilter(historyCardFilter, searchRows.filter(M.opponentNameFilter(historyOpponentFilter.value)), "card");
-    const opponentQuery = historyOpponentSearch.value.trim();
-    const result = M.recordHistoryPage(state.records, query, historyPage, historyOpponentFilter.value, historyCardFilter.value, date, opponentQuery);
+    if (selectedOpponent !== historyOpponentFilter.value || selectedCard !== historyCardFilter.value) {
+      result = M.recordHistoryPage(state.records, query, historyPage, historyOpponentFilter.value, historyCardFilter.value, date, opponentQuery);
+    }
     const opponent = historyOpponentFilter.value;
     historyPage = result.page;
     const count = value => value.toLocaleString("ja-JP");
@@ -2221,7 +2226,10 @@
         showTab("entry");
         showSection("entry", "battle");
         window.scrollTo(0, 0);
-        const applied = await applyPastedText(event.data.text, new Date(), id);
+        if (event.data.phaseEvidence && event.data.phaseEvidence.requestId !== id) {
+          throw new Error("Phase学習の送信IDが一致しません。");
+        }
+        const applied = await applyPastedText(event.data.text, new Date(), id, event.data.phaseEvidence);
         postViewer({ type: "result", id, ok: applied, message: applied
           ? `${$("pasteInfo").textContent} 対戦はまだ保存されていません。` : "反映をキャンセルしました。" });
         answered = true;
@@ -2364,7 +2372,7 @@
       await applyPastedText(read.text, startedAt);
     });
   };
-  async function applyPastedText(text, startedAt, viewerRequestId = null) {
+  async function applyPastedText(text, startedAt, viewerRequestId = null, phaseEvidence = null) {
     if (viewerRequestId && M.hasMatchDraft(state.draft, state.paste, state.playerSearch) &&
         !await confirmViewerDraft(viewerRequestId)) return false;
     const before = structuredClone(state);
@@ -2390,6 +2398,7 @@
         return false;
       }
       next.draft = M.startOpponentTime(next.draft, next.draft.values, next.settings.shopAliases, startedAt);
+      next.draft = M.attachPhaseEvidence(next.draft, phaseEvidence, next.settings.shopAliases);
       await persist(next);
       state = next;
       rememberDraftApplication(before);
@@ -2409,6 +2418,7 @@
     const next = structuredClone(state);
     next.draft.values = applied.values;
     next.draft = M.startOpponentTime(next.draft, applied.values, next.settings.shopAliases, startedAt);
+    next.draft = M.attachPhaseEvidence(next.draft, phaseEvidence, next.settings.shopAliases);
     next.paste = "";
     next.playerSearch = "";
     await persist(next);

@@ -139,7 +139,7 @@ async function bootstrap() {
       button.onpointerup = () => App.cancelPlayerActionPress();
       button.onpointercancel = () => App.cancelPlayerActionPress();
       button.onpointermove = event => App.movePlayerActionPress(event);
-      (searchClear || searchInput).insertAdjacentElement("afterend", button);
+      searchInput.parentElement.append(button);
     }
 
     const analysisLogBtn =

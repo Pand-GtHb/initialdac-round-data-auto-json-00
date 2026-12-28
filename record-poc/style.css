@@ -67,9 +67,10 @@ main { flex: 1; display: flex; flex-direction: column; width: 100%; max-width: 9
   border-bottom-color: var(--sheet-background); font-weight: 700; }
 .viewer-toolbar { display: flex; align-items: center; gap: 4px; padding: 5px 0; }
 .viewer-toolbar select { flex: 0 1 5rem; width: 5rem; min-width: 3.5rem; padding-inline: 3px; }
-.viewer-toolbar input { flex: 0 1 10em; width: 10em; min-width: calc(6em + 16px); }
+.viewer-toolbar input { flex: 0 1 10em; width: 10em; min-width: calc(6em + 16px); height: 60px; }
 .viewer-toolbar button { flex: 0 1 8.625rem; width: 8.625rem; min-width: 0; margin: 0; padding-inline: 3px; font-size: clamp(10px, 3vw, 12px); white-space: nowrap; }
-#viewerUnmatched { margin-left: 4px; }
+#viewerUnmatched { margin-left: auto; }
+#viewerSearchClear { background: #d9e8f7; color: #173d5e; border-color: #6789a7; }
 #viewerSearchClear::before, #viewerUnmatched::before { margin-right: .25em; }
 #viewerSearchClear::before {
   content: ""; display: inline-block; width: 1.5em; height: 1.5em; vertical-align: -.3em; background: currentColor;
@@ -81,7 +82,7 @@ main { flex: 1; display: flex; flex-direction: column; width: 100%; max-width: 9
   .viewer-toolbar { gap: 2px; }
   .viewer-toolbar button { padding-inline: 1px; }
   #viewerSearchClear { flex-basis: 7rem; }
-  #viewerUnmatched { flex-basis: 10rem; margin-left: 3px; }
+  #viewerUnmatched { flex-basis: 10rem; }
 }
 main > section { flex: 1; border: 2px solid #6b8d7e; border-radius: 0 0 8px 8px; background: var(--sheet-background); padding: 0 6px 6px; }
 main > section[data-custom-background] { background-image: linear-gradient(color-mix(in srgb, var(--sheet-background) 72%, transparent), color-mix(in srgb, var(--sheet-background) 72%, transparent)), var(--custom-background); background-size: cover; background-position: center top; background-attachment: fixed; }
@@ -448,6 +449,7 @@ details > details { padding-left: .5rem; border-left: 2px solid #d5e2dc; }
 [data-theme="dark"] .master-choice, [data-theme="dark"] .records-table {
   background: #20332d; color: #f2faf6; border-color: #9ab4a8;
 }
+[data-theme="dark"] #viewerSearchClear { background: #476b89; color: white; border-color: #a7c7df; }
 [data-theme="dark"] .primary, [data-theme="dark"] nav button[aria-pressed="true"] { background: #14634c; }
 [data-theme="dark"] .header-row #themeToggle { background: #f8fbf9; color: #172f29; }
 [data-theme="dark"] .hint { color: #c4d9ce; }

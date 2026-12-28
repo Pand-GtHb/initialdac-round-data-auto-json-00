@@ -6,8 +6,9 @@
   const frame = document.getElementById("waveFrame");
   const panel = document.getElementById("wavePanel");
   const status = document.getElementById("waveBridgeStatus");
+  const autoUpdateCheckbox = document.getElementById("autoUpdateCheckbox");
   const intervalMs = 10000;
-  let visible = false, intersecting = false, running = false, resizeObserver = null;
+  let visible = false, intersecting = false, running = false, reloading = false, resizeObserver = null;
   let evaluation = null, evaluatedInputs = null, lastEvaluation = 0, lastSearch = null;
   let appliedEvaluation = null, appliedRevision = null, targets = new Map(), serial = 0;
 
@@ -121,7 +122,7 @@
   }
 
   function tick() {
-    if (!running) return;
+    if (!running || reloading) return;
     try {
       if (!evaluation || Date.now() - lastEvaluation >= intervalMs || !sameInputs(evaluatedInputs, inputs())) {
         evaluate();
@@ -170,7 +171,7 @@
     visible = mode === "wave";
     panel.hidden = !visible;
     document.body.classList.toggle("wave-active", visible);
-    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW007";
+    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW008";
     updateVisibility();
   };
   window.setMatchingWaveTheme = theme => {
@@ -179,6 +180,7 @@
     frame.contentWindow?.setWaveTheme?.(theme);
   };
   window.matchingWaveStart = () => {
+    if (reloading) throw new Error("RELOAD中です。完了後に開始してください。");
     if (!visible || !intersecting || document.hidden) throw new Error("MWが表示されていません。");
     evaluate();
     running = true;
@@ -189,6 +191,25 @@
     running = false;
     evaluation = null;
     targets.clear();
+  };
+  window.matchingWaveSetAutoUpdate = enabled => {
+    if (typeof enabled !== "boolean") throw new Error("自動更新の設定が不正です。");
+    if (!autoUpdateCheckbox) throw new Error("Viewerの自動更新設定を利用できません。");
+    if (autoUpdateCheckbox.checked !== enabled) {
+      autoUpdateCheckbox.checked = enabled;
+      autoUpdateCheckbox.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  };
+  window.matchingWaveReload = async () => {
+    reloading = true;
+    evaluatedInputs = null;
+    targets.clear();
+    try {
+      return await app.reloadLatestDataPreferPrefetch();
+    } finally {
+      reloading = false;
+      if (running) tick();
+    }
   };
   window.matchingWaveChangePhase = (color, value, commit) => {
     const info = app.changeManualPhase(color, value, commit);
@@ -219,7 +240,11 @@
     resizeObserver.observe(body);
     window.setMatchingWaveTheme(window.recordTheme || "light");
     frame.contentWindow?.setWavePhaseInfo?.(app.getManualPhaseInfo());
+    if (autoUpdateCheckbox) frame.contentWindow?.setWaveAutoUpdate?.(autoUpdateCheckbox.checked);
     updateVisibility();
+  });
+  autoUpdateCheckbox?.addEventListener("change", () => {
+    frame.contentWindow?.setWaveAutoUpdate?.(autoUpdateCheckbox.checked);
   });
   new IntersectionObserver(entries => {
     intersecting = entries[0].isIntersecting;

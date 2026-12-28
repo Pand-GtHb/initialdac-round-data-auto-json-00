@@ -26,15 +26,20 @@ function createBridge() {
     matchingScoredAll: [], matchingList: [], currentView: "matching", monitorTimer: 1,
     matchingContext: { mode: "preview", clickedAtMs: Date.now(), evaluationTimeMs: Date.now() }
   };
-  let sent = null, sentContext = null, snapshot = null, tick, observe, starts = 0, theme = null, now = Date.now();
+  let sent = null, sentContext = null, snapshot = null, tick, observe, starts = 0, theme = null, waveAuto = null, now = Date.now();
   const graph = {
     waveRevision: 0,
     getWaveSelectionMode: () => "byScore",
     setWaveVisible() {},
     setWaveTheme(value) { theme = value; },
+    setWaveAutoUpdate(value) { waveAuto = value; },
     acceptViewerSnapshot(value) { snapshot = value; return true; }
   };
   element("waveFrame").contentWindow = graph;
+  element("waveFrame").contentDocument = { body: {} };
+  const auto = element("autoUpdateCheckbox");
+  auto.checked = true;
+  auto.dispatchEvent = event => auto[event.type]();
   const app = {
     State: state, STATE: { MATCHING: "matching" },
     isCopiedPlayer: p => p.pink, getAreaDisplayName: area => area === "13" ? "東京都" : area,
@@ -63,6 +68,7 @@ function createBridge() {
   };
   const context = {
     window, document, console, Date: class extends Date { static now() { return now; } }, Map, Set,
+    Event: class { constructor(type) { this.type = type; } },
     setInterval(fn) { tick = fn; },
     IntersectionObserver: class { constructor(fn) { observe = fn; } observe() {} },
     ResizeObserver: class { observe() {} disconnect() {} }
@@ -73,7 +79,7 @@ function createBridge() {
   window.matchingWaveStart();
   return { state, player, app, window, listeners, element, tick, snapshot: () => snapshot, sent: () => sent,
     sentContext: () => sentContext,
-    starts: () => starts, theme: () => theme, advance: ms => { now += ms; } };
+    starts: () => starts, theme: () => theme, waveAuto: () => waveAuto, advance: ms => { now += ms; } };
 }
 
 test("MW status shows generation and displayed times with formatted counts", () => {
@@ -105,6 +111,24 @@ test("MW status shows generation and displayed times with formatted counts", () 
   context.current = generated + 24 * 3600;
   context.showStatus();
   assert.equal(status.children[4].textContent, "26年12月26日（土）");
+});
+
+test("MW marker layout handles populations exceeding the argument limit", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const start = html.indexOf("function layoutMarkers(");
+  const end = html.indexOf("function choose(", start);
+  assert.ok(start >= 0 && end > start);
+  const context = vm.createContext({
+    RANKS: [0], PLANE_WIDTH: 100,
+    projection: (_lane, seconds) => ({ x: 0, y: seconds * 20, scale: 1 })
+  });
+  vm.runInContext(html.slice(start, end), context);
+  const groups = Array.from({ length: 150000 }, (_, i) =>
+    ({ rank: 0, time: i, events: [{ cycle: 1, record: { id: i } }] }));
+  const markers = context.layoutMarkers(groups, [0, 1], 0);
+  assert.equal(markers.length, groups.length);
+  assert.equal(markers[0].event.record.id, 0);
+  assert.equal(markers.at(-1).event.record.id, groups.length - 1);
 });
 
 test("embedded MW leaves its canvas background transparent while standalone retains a background", () => {
@@ -225,6 +249,46 @@ test("MW theme follows the Recorder and rejects unsupported values", () => {
   bridge.window.setMatchingWaveTheme("light");
   assert.equal(bridge.theme(), "light");
   assert.throws(() => bridge.window.setMatchingWaveTheme("other"), /テーマが不正/);
+});
+
+test("MW AUTO follows the Viewer checkbox and updates it in both directions", () => {
+  const bridge = createBridge();
+  const auto = bridge.element("autoUpdateCheckbox");
+  auto.checked = false;
+  bridge.element("waveFrame").load();
+  assert.equal(bridge.waveAuto(), false);
+  bridge.window.matchingWaveSetAutoUpdate(true);
+  assert.equal(auto.checked, true);
+  assert.equal(bridge.waveAuto(), true);
+  auto.checked = false;
+  auto.change();
+  assert.equal(bridge.waveAuto(), false);
+  assert.throws(() => bridge.window.matchingWaveSetAutoUpdate("false"), /不正/);
+});
+
+test("MW reloads through Viewer and refreshes running candidates without unpausing", async () => {
+  const bridge = createBridge();
+  let finish;
+  bridge.app.reloadLatestDataPreferPrefetch = () => new Promise(resolve => { finish = resolve; });
+  const old = bridge.snapshot().scores.predicted[0];
+  const reload = bridge.window.matchingWaveReload();
+  assert.throws(() => bridge.window.matchingWaveSelect(old.token), /更新された/);
+  bridge.advance(10000);
+  bridge.tick();
+  assert.equal(bridge.starts(), 1);
+  bridge.state.generatedAt = "2026/12/21 12:01:00";
+  finish(true);
+  assert.equal(await reload, true);
+  assert.equal(bridge.starts(), 2);
+  assert.equal(bridge.snapshot().dataset.generatedAt, "2026/12/21 12:01:00");
+
+  bridge.window.matchingWaveStop();
+  const failedReload = bridge.window.matchingWaveReload();
+  assert.throws(() => bridge.window.matchingWaveStart(), /RELOAD中/);
+  finish(false);
+  assert.equal(await failedReload, false);
+  bridge.tick();
+  assert.equal(bridge.starts(), 2);
 });
 
 test("MWの評価エラーは停止して表示する", () => {

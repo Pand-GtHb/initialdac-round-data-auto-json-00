@@ -266,7 +266,8 @@ td.center { text-align:center; }
     padding-inline: 3px;
     white-space: nowrap;
 }
-#unmatchedMemoBtn { margin-left: 4px; }
+#unmatchedMemoBtn { margin-left: auto; }
+#searchClear { background: #d9e8f7; color: #173d5e; border-color: #6789a7; }
 #searchClear::before, #unmatchedMemoBtn::before { margin-right: .25em; }
 #searchClear::before {
     content: "";
@@ -284,7 +285,7 @@ td.center { text-align:center; }
     #searchRow #searchClear, #searchRow #unmatchedMemoBtn { padding-inline: 1px; }
     #searchRow #myRankSelect { min-width: 2.75rem; }
     #searchRow #searchClear { flex-basis: 7.5rem; }
-    #searchRow #unmatchedMemoBtn { flex-basis: 9.5rem; margin-left: 3px; }
+    #searchRow #unmatchedMemoBtn { flex-basis: 9.5rem; }
 }
 
 /* ---------------------------------------------------------
@@ -615,8 +616,9 @@ body.record-toolbar #searchRow { display: none !important; }
 body.wave-active > h2 { display: none; }
 body.wave-active { padding: 4px; }
 body.record-toolbar { padding: 0 6px; }
-html[data-wave-theme="dark"] body.wave-active { background: transparent; color: #e7f2ff; }
-html[data-wave-theme="light"] body.wave-active { background: transparent; color: #173044; }
+html[data-wave-theme="dark"] body.wave-active { background: #0a1322; color: #e7f2ff; }
+html[data-wave-theme="dark"] body.wave-active::before { opacity: 0.25; }
+html[data-wave-theme="light"] body.wave-active { background: #f2f7fa; color: #173044; }
 #wavePanel[hidden] { display: none; }
 #waveFrame { width: 100%; border: 0; }
 </style>
@@ -646,7 +648,7 @@ html[data-wave-theme="light"] body.wave-active { background: transparent; color:
     <button id="searchClear" type="button" aria-label="検索文字をクリア">CLEAR</button>
 </div>
 
-<h2>DAC Data Viewer <small>VAP</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
+<h2>DAC Data Viewer <small>VAQ</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
 <p id="backgroundError" role="alert" hidden></p>
 
 <div id="viewer-filter-panel">
@@ -677,9 +679,9 @@ html[data-wave-theme="light"] body.wave-active { background: transparent; color:
           <option value="15">15 min</option>
           <option value="30">30 min</option>
 
-          <option value="60">1 hour</option>
+          <option value="60" selected>1 hour</option>
         
-          <option value="120" selected>2 hour</option>
+          <option value="120">2 hour</option>
           <option value="180">3 hour</option>
           </select>
       </div>
@@ -767,13 +769,13 @@ html[data-wave-theme="light"] body.wave-active { background: transparent; color:
 
 <script src="0100_utils.js?cb=20"></script>
 <script src="0200_domain.js?cb=35"></script>
-<script src="0300_persistence.js?cb=29"></script>
+<script src="0300_persistence.js?cb=30"></script>
 <script src="0400_data.js?cb=23"></script>
-<script src="0500_matching.js?cb=44"></script>
-<script src="0600_ui.js?cb=59"></script>
-<script src="0700_app.js?cb=85"></script>
-<script src="0800_main.js?cb=42"></script>
-<script src="0900_matching_wave.js?cb=38"></script>
+<script src="0500_matching.js?cb=46"></script>
+<script src="0600_ui.js?cb=62"></script>
+<script src="0700_app.js?cb=87"></script>
+<script src="0800_main.js?cb=44"></script>
+<script src="0900_matching_wave.js?cb=44"></script>
 <script src="record-poc/storage.js?v=118"></script>
 <script src="record-poc/backgrounds.js?v=3"></script>
 <script>

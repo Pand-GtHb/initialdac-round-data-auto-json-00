@@ -283,25 +283,25 @@ test('App constants and configuration are exported', () => {
   assert.equal(ViewerApp.STATE.SUMMARY, 'summary');
   assert.equal(ViewerApp.STATE.DETAIL, 'detail');
   assert.equal(ViewerApp.STATE.MATCHING, 'matching');
-  assert.equal(ViewerApp.DEFAULT_FILTER_MINUTES, 120);
+  assert.equal(ViewerApp.DEFAULT_FILTER_MINUTES, 60);
   assert.equal(ViewerApp.DEFAULT_MY_RANK_KEY, 'R7');
   assert.equal(typeof ViewerApp.ANALYSIS_SCRIPT_VERSION, 'string');
   assert.ok(Array.isArray(ViewerApp.ALL_CANDIDATES_COLUMNS));
   assert.ok(ViewerApp.ALL_CANDIDATES_COLUMNS.includes('slotScore'));
 });
 
-test('Time filter defaults to 120 minutes and preserves explicit selections', () => {
+test('Time filter defaults to 60 minutes and preserves explicit selections', () => {
   const previousConfig = ViewerApp.State.scoringConfig;
   const previousGetElementById = document.getElementById;
   try {
     document.getElementById = () => null;
     ViewerApp.State.scoringConfig = null;
-    assert.equal(ViewerApp.readRangeMinutes(), 120);
+    assert.equal(ViewerApp.readRangeMinutes(), 60);
     const source = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scoring_config.json'), 'utf8'));
     ViewerApp.State.scoringConfig = ViewerMatching.resolveScoringConfig(source);
-    assert.equal(ViewerApp.readRangeMinutes(), 120);
-    ViewerApp.State.scoringConfig.viewerDefaults.filterMinutes = 60;
     assert.equal(ViewerApp.readRangeMinutes(), 60);
+    ViewerApp.State.scoringConfig.viewerDefaults.filterMinutes = 120;
+    assert.equal(ViewerApp.readRangeMinutes(), 120);
     document.getElementById = id => id === 'rangeSelect' ? { value: '30' } : null;
     assert.equal(ViewerApp.readRangeMinutes(), 30);
   } finally {
@@ -310,7 +310,7 @@ test('Time filter defaults to 120 minutes and preserves explicit selections', ()
   }
 });
 
-test('Default time filter includes exactly 120 minutes before generatedAt, not prediction time', () => {
+test('Default time filter includes exactly 60 minutes before generatedAt, not prediction time', () => {
   const { State } = ViewerApp;
   const previous = {
     scoringConfig: State.scoringConfig, generatedAt: State.generatedAt,
@@ -323,9 +323,9 @@ test('Default time filter includes exactly 120 minutes before generatedAt, not p
     State.generatedAt = '2026/10/26 18:00:00';
     State.latestUpdateAt = '2026/10/26 18:10:00';
     State.all = [
-      { updateDate: '2026/10/26 15:59:59' },
-      { updateDate: '2026/10/26 16:00:00' },
-      { updateDate: '2026/10/26 16:00:01' },
+      { updateDate: '2026/10/26 16:59:59' },
+      { updateDate: '2026/10/26 17:00:00' },
+      { updateDate: '2026/10/26 17:00:01' },
       { updateDate: '2026/10/26 18:00:10' }
     ];
     ViewerApp.applyFilters();
@@ -1071,6 +1071,102 @@ test('record send logs one correlated result and ignores untrusted or duplicate 
   assert.equal(waveSends[0].requestId, waveSends[1].requestId);
   assert.equal(waveSends[2].requestId, waveSends[3].requestId);
   assert(waveSends.every(record => record.candidateEventId === null));
+});
+
+test('saved Recorder evidence learns both phases once, persists, and reverses on deletion', () => {
+  const { app } = createLoadedDataApp();
+  const state = app.State;
+  const day = ViewerPersistence.buildDailyKey(new Date(), 540);
+  const date = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`;
+  const now = Date.parse(`${date}T12:00:00+09:00`);
+  const phaseLearning = {
+    yellow: [{ at: now - 1000, anchor: now - 701000 }],
+    pink: [{ at: now - 2000, anchor: now - 702000 }]
+  };
+  state.phaseAdjust = { yellow: -10, pink: 0 };
+  state.manualPhase = { yellow: { committed: 3, pending: 2 }, pink: { committed: -4, pending: 1 } };
+  const pinkPlayer = { name: 'Pink', shopname: '所属店' };
+  const snapshot = { day: date, myRankKey: null, phaseLearning, matches: [
+    { name: pinkPlayer.name, shop: pinkPlayer.shopname, area: '', at: now - 2000, rankKey: null, pridePoint: '' }
+  ] };
+  app.setRecordIntegration(snapshot, now);
+  const learned = { ...state.phaseAdjust };
+  assert.notEqual(learned.yellow, -10);
+  assert.notEqual(learned.pink, 0);
+  assert.ok(Math.abs(learned.yellow + 10) < 2);
+  assert.ok(Math.abs(learned.pink) < 2);
+  assert.equal(state.phaseDiag.yellow.sampleCount, 1);
+  assert.equal(state.phaseDiag.pink.sampleCount, 1);
+  assert.equal(app.getManualPhaseInfo().yellow.applied, 345 + learned.yellow + 5);
+  assert.equal(app.getManualPhaseInfo().pink.applied, 345 + learned.pink - 3);
+  assert.equal(app.getCurrentCycle({ name: 'Yellow', shopname: '所属店' }), 345 + learned.yellow + 5);
+  assert.equal(app.getCurrentCycle(pinkPlayer), 345 + learned.pink - 3);
+  app.setRecordIntegration(snapshot, now);
+  assert.equal(state.phaseAdjust.yellow, learned.yellow);
+  assert.equal(state.phaseAdjust.pink, learned.pink);
+  state.phaseAdjust = { yellow: 0, pink: 0 };
+  state.phaseLearningBase = null;
+  assert.equal(app.restorePinkStateFromStorage(), true);
+  assert.equal(state.phaseAdjust.yellow, learned.yellow);
+  assert.equal(state.phaseAdjust.pink, learned.pink);
+  assert.equal(state.phaseLearningBase.yellow, -10);
+  app.initializePinkCycleState();
+  assert.equal(state.phaseAdjust.pink, learned.pink);
+  app.setRecordIntegration(snapshot, now);
+  assert.equal(state.phaseAdjust.yellow, learned.yellow);
+  assert.equal(state.phaseAdjust.pink, learned.pink);
+  assert.throws(() => app.setRecordIntegration({ ...snapshot,
+    phaseLearning: { yellow: [{ at: now, anchor: now }], pink: [] } }, now), /不正/);
+  assert.equal(state.phaseAdjust.yellow, learned.yellow);
+  app.setRecordIntegration({ ...snapshot, phaseLearning: { yellow: [], pink: [] } }, now);
+  assert.equal(state.phaseAdjust.yellow, -10);
+  assert.equal(state.phaseAdjust.pink, 0);
+  assert.equal(state.manualPhase.yellow.pending, 2);
+  assert.equal(state.manualPhase.pink.committed, -4);
+});
+
+test('MW sends only uniquely evaluated Yellow evidence with the selected player', () => {
+  const { app, context } = createLoadedDataApp();
+  const listeners = {};
+  const sent = [];
+  const parent = { postMessage: message => sent.push(message) };
+  context.window = { parent, addEventListener: (type, callback) => { listeners[type] = callback; } };
+  context.setTimeout = () => 1;
+  context.clearTimeout = () => {};
+  app.setupRecordBridge();
+  const day = ViewerPersistence.buildDailyKey(new Date(), 540);
+  const date = `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`;
+  listeners.message({ origin: 'https://pand-gthb.github.io', source: parent,
+    data: { channel: 'dac-record-viewer-v1', type: 'snapshot', id: 'initial',
+      payload: { day: date, myRankKey: null, matches: [], phaseLearning: { yellow: [], pink: [] } } } });
+  const evaluation = app.evaluateWaveMatchingCandidates(Date.now());
+  const player = evaluation.matchingScoredAll.find(p => p.__detail.phaseAnchorType === 'last-update');
+  assert.ok(player);
+  app.sendWaveCandidate(player, false, { evaluation, displayMode: 'predicted' });
+  const message = sent.find(item => item.type === 'apply');
+  assert.equal(message.phaseEvidence.requestId, message.id);
+  assert.equal(message.phaseEvidence.lastUpdateAt, player.__detail.lastUpdateAtMs);
+  assert.equal(message.phaseEvidence.name, player.name);
+  assert.equal(message.phaseEvidence.shop, player.shopname);
+  assert.equal(message.phaseEvidence.evaluatedAt, evaluation.matchingContext.clickedAtMs);
+
+  const M = require('../record-poc/model.js');
+  const draft = M.newDraft();
+  const values = M.applyPaste(draft.values, message.text);
+  const started = M.startOpponentTime(draft, values, {}, new Date());
+  const linked = M.attachPhaseEvidence(started, message.phaseEvidence);
+  assert.deepEqual(M.viewerSnapshot([], values, {}, Date.now()).phaseLearning.yellow, []);
+  const snapshot = M.viewerSnapshot([linked], values, {}, Date.now());
+  app.setRecordIntegration(snapshot, Date.now());
+  assert.equal(app.State.phaseDiag.yellow.sampleCount, 1);
+
+  evaluation.matchingScoredAll.push(player);
+  app.sendWaveCandidate(player, false, { evaluation, displayMode: 'predicted' });
+  assert.equal(sent.filter(item => item.type === 'apply').at(-1).phaseEvidence, undefined);
+  evaluation.matchingScoredAll.pop();
+  player.__detail.phaseAnchorType = 'pink-last-match';
+  app.sendWaveCandidate(player, false, { evaluation, displayMode: 'predicted' });
+  assert.equal(sent.filter(item => item.type === 'apply').at(-1).phaseEvidence, undefined);
 });
 
 test('MW candidate and memo sends save both lists and the full applied evaluation', () => {

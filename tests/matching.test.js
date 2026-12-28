@@ -95,6 +95,23 @@ test("Three groups include previously zero-slot lower ranks and exclude R6 PRIDE
   assert(!selected.some(p => p.name === 'pride'));
 });
 
+test("Three-group capacity counts each candidate once and excludes unsupported ranks", () => {
+  const m = createMatchingContext().ViewerMatching;
+  const config = m.resolveScoringConfig(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scoring_config.json'), 'utf8')));
+  const ranks = ['R5', 'R7', 'R8', 'P_A', 'unknown'];
+  let reads = 0;
+  const candidates = ranks.map(rank => ({ get __rankKey() { reads++; return rank; } }));
+  const r7 = m.buildThreeGroupSlotPlan(candidates, 'R7', config);
+  assert.deepEqual(Array.from(r7, item => item.capacity), [1, 1, 2]);
+  assert.equal(reads, candidates.length);
+  reads = 0;
+  const r6 = m.buildThreeGroupSlotPlan(candidates, 'R6', config);
+  assert.deepEqual(Array.from(r6, item => item.capacity), [1, 0, 2]);
+  assert.equal(reads, candidates.length);
+  const sparse = [, { __rankKey: 'R7' }, , { __rankKey: 'R8' }];
+  assert.deepEqual(Array.from(m.buildThreeGroupSlotPlan(sparse, 'R7', config), item => item.capacity), [0, 1, 1]);
+});
+
 test("R7 upper diversity uses 12% independently of legacy PRIDE 8% and logs group ranks", () => {
   const m = createMatchingContext().ViewerMatching;
   const config = m.resolveScoringConfig(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scoring_config.json'), 'utf8')));
@@ -1189,8 +1206,8 @@ test("scoring config resolves defaults, validates inputs and records effective v
   assert.equal(getMatchingSlotCounts(config).normal, 8);
   const defaults = resolveScoringConfig({ meta: { schemaVersion: 1, version: "minimal" } });
   assert.equal(defaults.phaseError.yellowNoDecayThroughCycleCount, 0);
-  assert.equal(config.viewerDefaults.filterMinutes, 120);
-  assert.equal(defaults.viewerDefaults.filterMinutes, 120);
+  assert.equal(config.viewerDefaults.filterMinutes, 60);
+  assert.equal(defaults.viewerDefaults.filterMinutes, 60);
   assert.equal(resolveScoringConfig({ ...source, viewerDefaults: {
     ...source.viewerDefaults, filterMinutes: 30
   } }).viewerDefaults.filterMinutes, 30);

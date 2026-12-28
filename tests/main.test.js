@@ -112,13 +112,13 @@ test('CLEAR updates the search state and the renamed send button keeps the memo 
   let clearClick, sent, inserted, notifications = 0, focused = false;
   const input = {
     value: '桜吹雪夜空夢',
+    parentElement: { append(element) { inserted = element; } },
     addEventListener(type, handler) { if (type === 'input') this.oninput = handler; },
     dispatchEvent() { this.oninput({ target: this }); },
     focus() { focused = true; }
   };
   const clear = {
-    addEventListener(type, handler) { if (type === 'click') clearClick = handler; },
-    insertAdjacentElement(_where, element) { inserted = element; }
+    addEventListener(type, handler) { if (type === 'click') clearClick = handler; }
   };
   const context = vm.createContext({
     console, Event: class { constructor(type) { this.type = type; } },

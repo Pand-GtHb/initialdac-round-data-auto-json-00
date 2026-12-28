@@ -164,10 +164,10 @@ const STATE = {
   MATCHING: "matching"
 };
 
-const ANALYSIS_SCRIPT_VERSION = "analysis-v26-send-snapshot";
+const ANALYSIS_SCRIPT_VERSION = "analysis-v27-record-phase-learning";
 const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v28_send_snapshot";
 const MAX_LOG_LINES = 100;
-const DEFAULT_FILTER_MINUTES = 120;
+const DEFAULT_FILTER_MINUTES = 60;
 const DEFAULT_MY_RANK_KEY = "R7";
 /*
  * 診断比較は本番選出・学習・保存上限を変更しない。
@@ -705,6 +705,7 @@ const State = {
     yellow: 0,
     pink: 0
   },
+  phaseLearningBase: null,
   manualPhase: {
     yellow: { committed: 0, pending: 0 },
     pink: { committed: 0, pending: 0 }
@@ -2538,19 +2539,68 @@ function recordPopulation() {
   ];
 }
 
+function applyRecordPhaseLearning(learning, now) {
+  if (!learning || typeof learning !== "object" ||
+      !Array.isArray(learning.yellow) || !Array.isArray(learning.pink) ||
+      [learning.yellow, learning.pink].some(samples => samples.length > 50 ||
+        samples.some(sample => !sample || !Number.isSafeInteger(sample.at) ||
+          !Number.isSafeInteger(sample.anchor) || sample.at > now ||
+          sample.anchor <= 0 || sample.at <= sample.anchor || sample.at - sample.anchor > 2700000))) {
+    throw new Error("記録アプリのPhase学習データが不正です。");
+  }
+  const baseline = State.phaseLearningBase ?? { ...State.phaseAdjust };
+  const result = {};
+  for (const kind of ["yellow", "pink"]) {
+    const cfg = State.scoringConfig?.phase?.[kind] ?? {};
+    const base = cfg.baseCycleSec ?? 345;
+    const maxShift = cfg.maxShiftSec ?? 30;
+    const alpha = cfg.alpha ?? (kind === "yellow" ? 0.12 : 0.3);
+    const samples = [...learning[kind]].sort((a, b) => a.at - b.at || a.anchor - b.anchor);
+    const errors = [];
+    let adjust = baseline[kind];
+    let trust = 0;
+    for (const sample of samples) {
+      const interval = (sample.at - sample.anchor) / 1000;
+      const count = Math.max(1, Math.round(interval / base));
+      errors.push(foldToCycle(interval, base) / count);
+      const values = rejectFoldedOutliers([...errors].sort((a, b) => a - b), maxShift);
+      const middle = Math.floor(values.length / 2);
+      const median = values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
+      trust = computeSampleTrust(errors.length, cfg.minSamples ?? 8);
+      adjust = clamp(adjust + alpha * trust * (median - adjust), -maxShift, maxShift);
+    }
+    result[kind] = { adjust, sampleCount: samples.length, trust,
+      lastLearnedAt: samples.length ? samples[samples.length - 1].at : null, base, maxShift };
+  }
+  State.phaseLearningBase = baseline;
+  for (const kind of ["yellow", "pink"]) {
+    const item = result[kind];
+    State.phaseAdjust[kind] = item.adjust;
+    State.phaseDiag[kind] = { sampleCount: item.sampleCount, trust: item.trust, adjustValue: item.adjust };
+  }
+  const pink = result.pink;
+  State.pinkCycleState = { version: 1, baseCycleSec: pink.base, maxShiftSec: pink.maxShift,
+    adjustSec: pink.adjust, source: "record-learning", sampleCount: pink.sampleCount,
+    trust: pink.trust, lastLearnedAt: pink.lastLearnedAt };
+  if (!savePinkStateToStorage()) logError("Phase学習結果を保存できません。ブラウザの保存容量を確認してください。");
+}
+
 function setRecordIntegration(snapshot, now = Date.now()) {
   if (!snapshot || (snapshot.myRankKey !== null && !/^R[1-8]$/.test(snapshot.myRankKey))) {
     throw new Error("記録アプリの自ランクが不正です。");
   }
   const integration = buildRecordIntegration(snapshot, State.all, AreaList, now);
+  if (snapshot.phaseLearning !== undefined) applyRecordPhaseLearning(snapshot.phaseLearning, now);
   State.recordSnapshot = snapshot;
   State.recordCandidates = integration.candidates;
   State.recordOverrideKeys = integration.overrideKeys;
   State.pinkTargets = integration.targets;
   State.copyAreaHistory = integration.areaHistory;
-  State.phaseAdjust.pink = 0;
-  State.phaseDiag.pink = { sampleCount: 0, trust: 0, adjustValue: 0 };
-  State.pinkCycleState = null;
+  if (snapshot.phaseLearning === undefined) {
+    State.phaseAdjust.pink = 0;
+    State.phaseDiag.pink = { sampleCount: 0, trust: 0, adjustValue: 0 };
+    State.pinkCycleState = null;
+  }
   if (snapshot.myRankKey !== null) {
     syncMyRankSelection(snapshot.myRankKey);
     const select = document.getElementById("myRankSelect");
@@ -2561,7 +2611,7 @@ function setRecordIntegration(snapshot, now = Date.now()) {
   } else {
     logWarn("[記録連携] 記録アプリのルビーの星数が未設定のため、自ランクはViewerで確認してください。");
   }
-  if (State.scoringConfig?.phase?.pink) calcPinkCycle({ learn: true });
+  if (snapshot.phaseLearning === undefined && State.scoringConfig?.phase?.pink) calcPinkCycle({ learn: true });
 }
 
 function clearRecordIntegration() {
@@ -2571,9 +2621,11 @@ function clearRecordIntegration() {
   State.filtered = State.filtered.filter(player => !player.__recordOnly);
   State.pinkTargets = {};
   State.copyAreaHistory = [];
-  State.phaseAdjust.pink = 0;
-  State.phaseDiag.pink = { sampleCount: 0, trust: 0, adjustValue: 0 };
-  State.pinkCycleState = null;
+  if (!State.phaseLearningBase) {
+    State.phaseAdjust.pink = 0;
+    State.phaseDiag.pink = { sampleCount: 0, trust: 0, adjustValue: 0 };
+    State.pinkCycleState = null;
+  }
 }
 
 const RECORD_CHANNEL = "dac-record-viewer-v1";
@@ -2761,15 +2813,18 @@ function sendToRecord(text, playerName = "", shopName = "", action = "name", sou
     evaluationReason: source === "mw" ? "wave-evaluation-unavailable" : "matching-evaluation-unavailable",
     selectionOrigin: action === "memo" ? "memo" : selectionOrigin,
     displaySearchText: State.searchText, displayedCandidates: null };
+  let evaluation = null;
   if (source === "mw") {
     const wave = waveContext ?? window.getMatchingWaveLogContext?.();
     if (wave?.evaluation?.matchingContext?.logContext) {
+      evaluation = wave.evaluation;
       request.candidateEventId = saveSendCandidateSnapshot(wave.evaluation, request);
       request.evaluationStatus = "available";
       request.evaluationReason = null;
       request.displayMode = wave.displayMode;
     }
   } else if (isMatchingResultDisplayed() && State.matchingContext.logContext) {
+    evaluation = State;
     request.candidateEventId = State.latestCandidateEventIdForCopy ?? State.activeCandidateEventId ??
       saveSendCandidateSnapshot(State, request);
     request.evaluationStatus = "available";
@@ -2788,7 +2843,22 @@ function sendToRecord(text, playerName = "", shopName = "", action = "name", sou
   const timer = recordSendTimer(request);
   recordBridgePending.set(request.id, { timer, request });
   try {
-    window.parent.postMessage({ channel: RECORD_CHANNEL, type: "apply", id: request.id, text }, RECORD_PARENT_ORIGIN);
+    let phaseEvidence;
+    if (action === "four" && playerName.trim() && shopName.trim() && evaluation) {
+      const candidates = evaluation.matchingScoredAll.filter(p =>
+        normalizePlayerName(p.name ?? "") === normalizePlayerName(playerName) &&
+        normalizePlayerName(p.shopname ?? "") === normalizePlayerName(shopName));
+      const detail = candidates.length === 1 ? candidates[0].__detail : null;
+      const evaluatedAt = evaluation.matchingContext.clickedAtMs;
+      if (detail?.phaseAnchorType === "last-update" && !detail.isPinkManaged &&
+          Number.isSafeInteger(detail.lastUpdateAtMs) && detail.lastUpdateAtMs > 0 &&
+          Number.isSafeInteger(evaluatedAt) && evaluatedAt >= detail.lastUpdateAtMs &&
+          evaluatedAt <= request.requestedAt) {
+        phaseEvidence = { requestId: request.id, name: playerName, shop: shopName,
+          evaluatedAt, lastUpdateAt: detail.lastUpdateAtMs };
+      }
+    }
+    window.parent.postMessage({ channel: RECORD_CHANNEL, type: "apply", id: request.id, text, phaseEvidence }, RECORD_PARENT_ORIGIN);
   } catch (error) {
     clearTimeout(timer);
     recordBridgePending.delete(request.id);
@@ -4089,12 +4159,14 @@ function initializePinkCycleState() {
     Number.isFinite(saved.adjustSec) &&
     Math.abs(saved.adjustSec) <= cfg.maxShiftSec &&
     saved.adjustSec === State.phaseAdjust.pink &&
-    ["initial", "encounter-learning"].includes(saved.source) &&
+    ["initial", "encounter-learning", "record-learning"].includes(saved.source) &&
     Number.isInteger(saved.sampleCount) && saved.sampleCount >= 0 &&
     Number.isFinite(saved.trust) && saved.trust >= 0 && saved.trust <= 1 &&
     (saved.lastLearnedAt === null ||
       (Number.isFinite(saved.lastLearnedAt) && saved.lastLearnedAt > 0)) &&
-    (saved.source === "initial"
+    (saved.source === "record-learning"
+      ? (saved.sampleCount === 0 ? saved.lastLearnedAt === null : saved.lastLearnedAt !== null)
+      : saved.source === "initial"
       ? saved.sampleCount === 0 && saved.trust === 0 && saved.adjustSec === 0 && saved.lastLearnedAt === null
       : saved.sampleCount > 0 && saved.lastLearnedAt !== null);
   if (valid) {
@@ -4160,7 +4232,7 @@ async function seedPhaseAdjustFromCopyHistory() {
      * ログからの再シードで学習結果を後退させないよう上書きしない。
      */
     const yellowAlreadyLearned =
-      (State.yellowSamples?.length ?? 0) >= yellowMinSamples;
+      Boolean(State.phaseLearningBase) || (State.yellowSamples?.length ?? 0) >= yellowMinSamples;
 
     const yellowPerCycleErrors = [];
 
@@ -9155,8 +9227,10 @@ async function init() {
 
   restorePinkStateFromStorage();
   State.pinkTargets = {};
-  State.phaseAdjust.pink = 0;
-  State.pinkCycleState = null;
+  if (!State.phaseLearningBase) {
+    State.phaseAdjust.pink = 0;
+    State.pinkCycleState = null;
+  }
 
   startProgress();
 

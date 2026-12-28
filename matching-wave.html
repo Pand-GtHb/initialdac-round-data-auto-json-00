@@ -20,6 +20,14 @@
   p { line-height: 1.6; margin: 6px 0; }
   .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 14px 0; }
   .toolbar > button { flex-shrink: 0; white-space: nowrap; }
+  :root.viewer-linked .toolbar { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; }
+  :root.viewer-linked .toolbar button { min-width: 0; padding: 8px 2px; font-size: clamp(10px,3vw,15px); white-space: nowrap; }
+  :root.viewer-linked .selection-mode:not([hidden]) { display: contents; }
+  :root.viewer-linked #reload-control { position: relative; min-width: 0; height: 48px; }
+  :root.viewer-linked #refresh { width: 100%; height: 100%; padding: 2px 2px 20px; }
+  #wave-auto-label { position: absolute; bottom: 3px; left: 0; right: 0; display: flex; justify-content: center; align-items: center; gap: 2px; color: white; font-size: 10px; line-height: 14px; cursor: pointer; }
+  #wave-auto-label[hidden] { display: none; }
+  #wave-auto { width: 13px; height: 13px; margin: 0; accent-color: white; }
   button { border: 1px solid #6aa9be; border-radius: 7px; background: #18536b; color: white; font: inherit; padding: 8px 13px; cursor: pointer; }
   button:not(.score-card):hover { background: #266d85; }
   button:focus-visible { outline: 3px solid #fbe495; }
@@ -45,8 +53,9 @@
   button.score-card { width: 100%; text-align: left; font-family: inherit; cursor: pointer; }
   .score-card.predicted { background: #d3ecff; border-color: #1663b6; color: #123457; }
   .score-card-info { display: grid; grid-template-columns: max-content minmax(0,1fr) max-content; min-width: 0; column-gap: 8px; row-gap: 2px; align-items: center; }
-  .score-card-rank { grid-column: 2 / -1; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-  .score-card-rank img { width: 1.4em; height: 1.4em; object-fit: contain; }
+  .score-card-rank { grid-column: 2 / -1; display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+  .score-card-rank img { flex: 0 0 auto; width: 2.45em; height: 2.45em; object-fit: contain; }
+  .score-card-rank span { min-width: 0; }
   .score-card-name { grid-column: 1 / 3; grid-row: 2; min-width: 0; font-size: 26px; white-space: nowrap; overflow: hidden; }
   .score-card-area, .score-card-shop { font-size: 15px; }
   .score-card-area { grid-column: 1; grid-row: 3; }
@@ -62,7 +71,7 @@
   .score-card.search .score-card-phase { color: #123d22; }
   .score-card.search-match, .score-card.search { border-color: #d21f2b; box-shadow: inset 0 0 0 3px #d21f2b, 0 0 0 2px #d21f2b; }
   #phase-controls { margin: 8px 0; }
-  #phase-controls summary { cursor: pointer; font-weight: bold; }
+  #phase-controls summary { cursor: pointer; font-weight: bold; list-style-position: inside; }
   .phase-summary-value { display: inline-block; white-space: nowrap; margin-right: .75em; }
   #phase-controls[open] .phase-summary-values { display: none; }
   .phase-controls { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; align-items: start; margin: 8px 0; }
@@ -94,6 +103,12 @@
   .status-grid > span { min-width: 0; }
   .status-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .status.error { color: #ac201d; }
+  #phase-controls summary, #status, #reload-error, #auto-error {
+    width: fit-content; max-width: 100%; padding: 6px 10px;
+    background: rgba(255,255,255,0.92); color: #173044;
+    border: 1px solid rgba(148,163,184,0.45); border-radius: 12px;
+  }
+  #status.error, #reload-error, #auto-error { color: #ac201d; }
   :root[data-theme="dark"] .legend { color: #c5d5e5; }
   :root[data-theme="dark"] .muted { color: #afc4d6; }
   :root[data-theme="dark"] .status { color: #c6e7ff; }
@@ -103,16 +118,17 @@
     .panel { padding: 6px; }
     .toolbar { display: grid; grid-template-columns: max-content repeat(2,minmax(0,1fr)); gap: 4px; }
     .toolbar > button { min-width: 0; }
-    .toolbar #refresh { grid-column: 1 / -1; }
+    :root:not(.viewer-linked) .toolbar #reload-control { grid-column: 1 / -1; }
     .toolbar button { padding: 6px 3px; font-size: clamp(10px,3vw,13px); }
-    .status-grid { font-size: clamp(12px,3.5vw,16px); }
+    .status-grid { grid-template-columns: max-content minmax(0,1fr); font-size: clamp(12px,3.5vw,16px); }
+    .status-grid > span:nth-child(3n) { grid-column: 1 / -1; }
     .selection-mode:not([hidden]) { display: contents; }
     .selection-mode button { min-width: 0; white-space: normal; line-height: 1.2; }
     .scoreboard { gap: 4px; }
     .score-card { padding: 4px; border-width: 2px; font-size: clamp(10px,3vw,14px); }
     .score-card-info { column-gap: 3px; }
     .score-card-rank { gap: 2px; font-size: .92em; }
-    .score-card-rank img { width: 1.2em; height: 1.2em; }
+    .score-card-rank img { width: 2.1em; height: 2.1em; }
     .score-card-name { font-size: clamp(16px,5vw,24px); }
     .score-card-phase { font-size: clamp(12px,3.5vw,16px); }
     .score-card-area, .score-card-shop { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .85em; }
@@ -129,7 +145,7 @@
 </head>
 <body>
 <main>
-  <h1>MATCHING WAVE <small>MW007</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
+  <h1>MATCHING WAVE <small>MW008</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
   <dialog id="help-dialog" aria-labelledby="help-title">
     <h2 id="help-title">MATCHING WAVEのヘルプ</h2>
     <p id="source-note" class="muted">公開データの生成時刻を基準に過去120分以内の更新を使用します。WAVING中は60秒ごとに再取得し、Pauseで表示時刻と自動取得を停止します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。</p>
@@ -137,11 +153,14 @@
     <button id="close-help" type="button">閉じる</button>
   </dialog>
   <div class="toolbar">
+    <div id="reload-control">
+      <button id="refresh" type="button">今すぐデータ取得</button>
+      <label id="wave-auto-label" title="自動更新" hidden><input id="wave-auto" type="checkbox" aria-label="自動更新" disabled>AUTO</label>
+    </div>
     <button id="toggle" type="button" aria-pressed="false">▶ WAVING</button>
-    <button id="refresh" type="button">今すぐデータ取得</button>
     <div id="selection-mode" class="selection-mode" role="group" aria-label="吹き出しの選び方" hidden>
-      <button id="mode-by-score" type="button" data-mode="byScore" aria-pressed="true">スコア順（グレー）</button>
-      <button id="mode-predicted" type="button" data-mode="predicted" aria-pressed="false">予測10枠（青色）</button>
+      <button id="mode-predicted" type="button" data-mode="predicted" aria-pressed="true">予測10枠</button>
+      <button id="mode-by-score" type="button" data-mode="byScore" aria-pressed="false">スコア順</button>
     </div>
   </div>
   <details id="phase-controls" hidden>
@@ -163,6 +182,8 @@
     </div>
   </details>
   <p id="status" class="status" role="status">公開データを取得しています…</p>
+  <p id="reload-error" class="status error" role="alert" hidden></p>
+  <p id="auto-error" class="status error" role="alert" hidden></p>
   <p id="viewer-status" class="status" role="status" hidden></p>
     <section class="panel" aria-label="ランク別の予測到着図">
       <div id="score-chart" class="score-chart">
@@ -205,7 +226,7 @@ if (viewerLinked) document.documentElement.classList.add("viewer-linked");
 const clockFormat=new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
 const dateFormat=new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",year:"2-digit",month:"2-digit",day:"2-digit",weekday:"short"});
 let state=null, running=!viewerLinked, current=Math.floor(Date.now()/1000), selected=null, hitboxes=[], timer=null, refreshTimer=null, controller=null;
-let viewerScores=null, selectionMode="byScore";
+let viewerScores=null, selectionMode="predicted";
 let active=!viewerLinked;
 let connectorAnchors=new Map();
 let scoreCardsSignature="", searchCardsSignature="", scoreShopWidth=-1, searchShopWidth=-1;
@@ -327,7 +348,8 @@ function layoutMarkers(groups,boundaries,now) {
     }
   }
   const byY=[...markers].sort((a,b)=>a.y-b.y);
-  const maxRy=Math.max(0,...byY.map(item=>item.ry));
+  let maxRy=0;
+  for (const item of byY) maxRy=Math.max(maxRy,item.ry);
   for (let i=0;i<byY.length;i++) {
     const a=byY[i];
     for (let j=i+1;j<byY.length;j++) {
@@ -996,9 +1018,38 @@ $("toggle").addEventListener("click",()=>{
     }
   }
 });
-$("refresh").addEventListener("click",refresh);
+$("refresh").addEventListener("click",async()=>{
+  if (!viewerLinked) return refresh();
+  const button=$("refresh");
+  button.disabled=true;
+  try {
+    const success=await window.parent.matchingWaveReload();
+    $("reload-error").textContent=success?"":"RELOADに失敗しました。Viewerのログを確認してください。";
+    $("reload-error").hidden=success;
+  } catch (error) {
+    $("reload-error").textContent=`RELOADに失敗しました：${error.message}`;
+    $("reload-error").hidden=false;
+  } finally {
+    button.disabled=false;
+  }
+});
 if (viewerLinked) {
   window.waveRevision=0;
+  $("wave-auto-label").hidden=false;
+  window.setWaveAutoUpdate=enabled=>{
+    $("wave-auto").checked=enabled;
+    $("wave-auto").disabled=false;
+  };
+  $("wave-auto").addEventListener("change",event=>{
+    try {
+      window.parent.matchingWaveSetAutoUpdate(event.target.checked);
+      $("auto-error").hidden=true;
+    } catch (error) {
+      event.target.checked=!event.target.checked;
+      $("auto-error").textContent=`自動更新を変更できません：${error.message}`;
+      $("auto-error").hidden=false;
+    }
+  });
   $("phase-controls").hidden=false;
   let phaseInfo=null;
   window.setWavePhaseInfo=info=>{
@@ -1062,11 +1113,11 @@ if (viewerLinked) {
     }
     draw();
   });
-  $("refresh").hidden=true;
+  $("refresh").textContent="🔄 RELOAD";
   $("status").textContent="▶ WAVINGで図を表示します。";
   $("viewer-status").hidden=false;
   $("viewer-status").textContent="WAVINGで候補評価を開始します。";
-  $("source-note").textContent="Viewerと同じ公開データ・記録由来候補と採点を使用します。WAVING中はViewerに切り替えても候補を定期評価し、Pauseで停止します。検索結果が表示中の10人に含まれる場合は赤い太枠で強調します。それ以外は波内の相手を緑色の吹き出しに赤い枠で表示します。検索対象のマーカーには白縁の赤い線を引きます。吹き出しの周期数とPhaseズレは表示時刻から最も近い1周期目以降の予測に対応し、＋は経過、－は到来前です。基点・周期が不明な場合は不明と表示します。予測は1～4周期目をそれぞれ色分けし、5周期目以降は黒で表示します。Pink管理対象は星形にし、塗りをLastUpdateまたは周期の色にします。同名・同店舗で一意に照合できない場合は別々に表示します。Phaseの手動補正は端末に保存され、反映ボタンで反映済み補正に加わります。学習値に戻すボタンは反映済み・未反映の手動補正を消し、自動学習値に戻します。Recorder内では吹き出しを押すと対戦情報に反映します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。";
+  $("source-note").textContent="Viewerと同じ公開データ・記録由来候補と採点を使用します。RELOADはViewerのデータを更新します。AUTOはViewerと共通のデータ自動反映設定で、WAVING／Pauseとは別です。初期表示は予測10枠で、スコア順にも切り替えられます。WAVING中はViewerに切り替えても候補を定期評価し、Pauseで停止します。検索結果が表示中の10人に含まれる場合は赤い太枠で強調します。それ以外は波内の相手を緑色の吹き出しに赤い枠で表示します。検索対象のマーカーには白縁の赤い線を引きます。吹き出しの周期数とPhaseズレは表示時刻から最も近い1周期目以降の予測に対応し、＋は経過、－は到来前です。基点・周期が不明な場合は不明と表示します。予測は1～4周期目をそれぞれ色分けし、5周期目以降は黒で表示します。Pink管理対象は星形にし、塗りをLastUpdateまたは周期の色にします。同名・同店舗で一意に照合できない場合は別々に表示します。Phaseの手動補正は端末に保存され、反映ボタンで反映済み補正に加わります。学習値に戻すボタンは反映済み・未反映の手動補正を消し、自動学習値に戻します。Recorder内では吹き出しを押すと対戦情報に反映します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。";
   window.acceptViewerSnapshot=({dataset,scores,message})=>{
     if (!running || !active) return false;
     if (dataset) {

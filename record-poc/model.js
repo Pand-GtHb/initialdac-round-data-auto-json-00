@@ -121,9 +121,9 @@
     if (!needle) return [];
     const seen = new Set();
     const time = matchDateTimeLookup(aliases);
-    return [...records].reverse().filter(record =>
+    return records.filter(record =>
       record.id !== excludeId && normalizeSearchText(record.values.opponent).includes(needle)
-    ).sort((a, b) => time(b).localeCompare(time(a)) ||
+    ).reverse().sort((a, b) => time(b).localeCompare(time(a)) ||
       (b.updatedAt || "").localeCompare(a.updatedAt || "")).filter(record => {
       const key = JSON.stringify([normalizeName(record.values.opponent), shopKey(record.values.homeShop, aliases)]);
       if (seen.has(key)) return false;
@@ -353,6 +353,31 @@
       throw new Error("対戦時刻の相手情報が不正です。");
     }
   }
+  function validatePhaseEvidence(evidence) {
+    if (!evidence || typeof evidence !== "object" || Array.isArray(evidence) ||
+        Object.keys(evidence).some(key => !["requestId", "name", "shop", "evaluatedAt", "lastUpdateAt"].includes(key)) ||
+        typeof evidence.requestId !== "string" || !evidence.requestId ||
+        typeof evidence.name !== "string" || !evidence.name.trim() ||
+        typeof evidence.shop !== "string" || !evidence.shop.trim() ||
+        !Number.isSafeInteger(evidence.evaluatedAt) || evidence.evaluatedAt <= 0 ||
+        !Number.isSafeInteger(evidence.lastUpdateAt) || evidence.lastUpdateAt <= 0 ||
+        evidence.lastUpdateAt > evidence.evaluatedAt) {
+      throw new Error("Phase学習の評価情報が不正です。");
+    }
+  }
+  function attachPhaseEvidence(draft, evidence, aliases = {}) {
+    const next = { ...draft };
+    delete next.phaseEvidence;
+    if (evidence === null || evidence === undefined) return next;
+    validatePhaseEvidence(evidence);
+    if (normalizeName(evidence.name.trim()) !== normalizeName(draft.values.opponent.trim()) ||
+        shopKey(evidence.shop, aliases) !== shopKey(draft.values.homeShop, aliases)) {
+      throw new Error("Phase学習の評価情報と入力した相手・所属店が一致しません。");
+    }
+    next.phaseEvidence = { requestId: evidence.requestId, name: evidence.name, shop: evidence.shop,
+      evaluatedAt: evidence.evaluatedAt, lastUpdateAt: evidence.lastUpdateAt };
+    return next;
+  }
   function matchDateTimeLookup(aliases) {
     const times = new Map();
     return record => {
@@ -383,7 +408,7 @@
       }
     }
     if (identityUnchanged) {
-      for (const key of ["status", "opponentConfirmedAt", "opponentConfirmedIdentity", "opponentTimeMode"]) {
+      for (const key of ["status", "opponentConfirmedAt", "opponentConfirmedIdentity", "opponentTimeMode", "phaseEvidence"]) {
         if (JSON.stringify(before[key]) === JSON.stringify(after[key]) ||
             JSON.stringify(current[key]) !== JSON.stringify(after[key])) continue;
         if (before[key] === undefined) delete draft[key];
@@ -417,6 +442,8 @@
     if (!Number.isFinite(now)) throw new Error("Viewer連携の日時が不正です。");
     const day = viewerDayKey(now);
     const matches = [];
+    const timed = [];
+    const yellow = [];
     for (const record of records) {
       const v = record.values;
       const name = v.opponent.trim();
@@ -427,6 +454,20 @@
       const at = hasCurrentOpponentTime(record, aliases) && record.opponentConfirmedAt.slice(0, 10) === date
         ? Date.parse(record.opponentConfirmedAt) : Date.parse(`${date}T00:00:00+09:00`);
       if (!Number.isFinite(at)) throw new Error("Viewer連携の対戦日時が不正です。");
+      const exactTime = hasCurrentOpponentTime(record, aliases) &&
+        record.opponentConfirmedAt.slice(0, 10) === date;
+      if (exactTime && at <= now && v.homeShop.trim()) {
+        const identity = JSON.stringify(opponentIdentity(v, aliases));
+        timed.push({ identity, at });
+        const evidence = record.phaseEvidence;
+        if (evidence &&
+            normalizeName(evidence.name.trim()) === normalizeName(name) &&
+            shopKey(evidence.shop, aliases) === shopKey(v.homeShop, aliases) &&
+            evidence.evaluatedAt < at + 1000 && evidence.lastUpdateAt < at &&
+            at - evidence.lastUpdateAt <= 2700000) {
+          yellow.push({ requestId: evidence.requestId, at, anchor: evidence.lastUpdateAt });
+        }
+      }
       if (at > now || viewerDayKey(at) !== day) continue;
       const rankKey = viewerRankKey(v.opponentRank, v.opponentStars);
       matches.push({
@@ -439,10 +480,33 @@
         at
       });
     }
+    const counts = new Map();
+    for (const sample of yellow) counts.set(sample.requestId, (counts.get(sample.requestId) || 0) + 1);
+    const uniqueYellow = yellow.filter(sample => counts.get(sample.requestId) === 1)
+      .sort((a, b) => a.at - b.at || a.requestId.localeCompare(b.requestId))
+      .slice(-50).map(({ at, anchor }) => ({ at, anchor }));
+    const histories = new Map();
+    for (const item of timed) {
+      if (!histories.has(item.identity)) histories.set(item.identity, []);
+      histories.get(item.identity).push(item.at);
+    }
+    const pink = [];
+    for (const history of histories.values()) {
+      history.sort((a, b) => a - b);
+      for (let i = 1; i < history.length; i++) {
+        const at = history[i], anchor = history[i - 1];
+        if ((i > 1 && history[i - 2] === anchor) || history[i + 1] === at ||
+            at - anchor < 345000 || at - anchor > 2700000 ||
+            viewerDayKey(at) !== viewerDayKey(anchor)) continue;
+        pink.push({ at, anchor });
+      }
+    }
+    pink.sort((a, b) => a.at - b.at || a.anchor - b.anchor);
     return {
       day,
       myRankKey: values.myRank === "ルビー" ? viewerRankKey(values.myRank, values.myStars) : null,
-      matches
+      matches,
+      phaseLearning: { yellow: uniqueYellow, pink: pink.slice(-50) }
     };
   }
   function normalizeName(value) {
@@ -570,6 +634,7 @@
     }
     if (draft.temporaryNo !== undefined) parseTemporaryNo(draft.temporaryNo);
     validateOpponentTime(draft);
+    if (draft.phaseEvidence !== undefined) validatePhaseEvidence(draft.phaseEvidence);
   }
   function validateRecord(record) {
     validateDraft(record);
@@ -686,8 +751,8 @@
     if (!values.opponent.trim() || !values.homeShop.trim()) return [];
     const name = normalizeName(values.opponent);
     const shop = shopKey(values.homeShop, aliases);
-    return [...records].reverse().filter(r => r.id !== excludeId && normalizeName(r.values.opponent) === name &&
-      shopKey(r.values.homeShop, aliases) === shop).sort((a, b) =>
+    return records.filter(r => r.id !== excludeId && normalizeName(r.values.opponent) === name &&
+      shopKey(r.values.homeShop, aliases) === shop).reverse().sort((a, b) =>
       b.values.date.localeCompare(a.values.date) || (b.updatedAt || "").localeCompare(a.updatedAt || ""));
   }
   function savedOpponentStats(records, values, aliases, history = findHistory(records, values, aliases)) {
@@ -697,8 +762,10 @@
     const courseLastWinTimes = new Map();
     let latestMatch = null;
     let latestAt = "";
+    let choices = 0;
     for (const record of history) {
       const { course, win } = record.values;
+      if (record.values.choice === "1") choices++;
       const at = matchDateTime(record, aliases);
       if (at > latestAt) {
         latestAt = at;
@@ -716,7 +783,7 @@
         else if (win !== "0") stats.unknown++;
       }
     }
-    return { total, courses, latestMatch, courseLastWins, choice: courseChoiceStats(history) };
+    return { total, courses, latestMatch, courseLastWins, choice: { choices, matches: history.length } };
   }
   function excelHistoryStats(records, values, aliases, excludeId, matches = findHistory(records, values, aliases, excludeId)) {
     const official = matches.filter(record => record.id.startsWith("excel-datano:"));
@@ -859,6 +926,19 @@
     const kept = local.filter(record => !record.temporaryNo || !numbers.has(record.temporaryNo));
     const previous = new Map(records.filter(record => record.id.startsWith("excel-datano:"))
       .map(record => [record.id, record]));
+    const localByNumber = new Map(local.filter(record => record.temporaryNo)
+      .map(record => [record.temporaryNo, record]));
+    for (const record of incoming) {
+      const old = [previous.get(record.id), localByNumber.get(record.temporaryNo)].find(candidate =>
+        candidate?.phaseEvidence && record.opponentConfirmedAt && candidate.opponentConfirmedAt &&
+          Date.parse(record.opponentConfirmedAt) === Date.parse(candidate.opponentConfirmedAt) &&
+          record.values.date === candidate.values.date &&
+          normalizeName(record.values.opponent.trim()) === normalizeName(candidate.values.opponent.trim()) &&
+          record.values.homeShop.trim() === candidate.values.homeShop.trim());
+      if (old) {
+        record.phaseEvidence = structuredClone(old.phaseEvidence);
+      }
+    }
     const result = [...incoming, ...kept];
     temporaryNoIndex(result);
     const historyValues = history => history && [history.sourceRow, history.matches, history.wins, history.courseMatches, history.courseWins];
@@ -1144,7 +1224,7 @@
     if (/^\s*'(?=[=+\-@])/.test(value)) return value.replace(/^(\s*)'/, "$1");
     return value;
   }
-  const api = { fields, defaultSettings, prefectures, normalizeSearchText, recordSearchMatches, recordHistoryPage, opponentNameFilter, searchHighlightParts, formatWinRate, opponentWinRates, savedOpponentStats, excelHistoryStats, missingExcelBaselines, winRateColor, courseChoiceStats, formatCourseChoiceRate, formatCourseResult, playerSuggestions, applyPlayerCandidate, applyUnknownPlayer, syncDefaultOpponentRank, rankStarsError, adjustRankStars, teamSuggestions, newDraft, hasMatchDraft, withCourse, summarizeMatches, summarizePivot, summarizeTeams, sortCardNames, startOpponentTime, captureOpponentTime, hasCurrentOpponentTime, matchDateTime, undoDraftApplication, viewerRankKey, viewerSnapshot, normalizeName, shopKey, parsePaste, applyPaste, applyPasteWithHistory, mergeTemporaryCounters, nextTemporaryNo,
+  const api = { fields, defaultSettings, prefectures, normalizeSearchText, recordSearchMatches, recordHistoryPage, opponentNameFilter, searchHighlightParts, formatWinRate, opponentWinRates, savedOpponentStats, excelHistoryStats, missingExcelBaselines, winRateColor, courseChoiceStats, formatCourseChoiceRate, formatCourseResult, playerSuggestions, applyPlayerCandidate, applyUnknownPlayer, syncDefaultOpponentRank, rankStarsError, adjustRankStars, teamSuggestions, newDraft, hasMatchDraft, withCourse, summarizeMatches, summarizePivot, summarizeTeams, sortCardNames, startOpponentTime, captureOpponentTime, hasCurrentOpponentTime, matchDateTime, undoDraftApplication, attachPhaseEvidence, viewerRankKey, viewerSnapshot, normalizeName, shopKey, parsePaste, applyPaste, applyPasteWithHistory, mergeTemporaryCounters, nextTemporaryNo,
     validateSettings, validateDraft, validateRecord, validateBackup, withoutCardNumbers, findHistory, previousCourseMatch, previousOutcome, upsert, editAppRecord, mergeHistory, replaceHistory, toCsv, toImportCsv, toExcelCsv, toCardSlotsCsv, mergeImportCsv };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RecordModel = api;
