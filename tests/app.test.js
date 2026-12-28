@@ -452,10 +452,15 @@ test('MW skips log-only AREA diagnostics without changing selected candidates', 
   const calls = [];
   const { app } = createLoadedDataApp({ areaPhaseCalls: calls });
   const evaluationTimeMs = Date.now();
+  for (const player of app.State.all) {
+    player.updateDate = new Date(evaluationTimeMs - 3 * 345000).toISOString();
+  }
   for (const [index, rank] of ['R6', 'R7'].entries()) {
     app.syncMyRankSelection(rank);
     app.buildMatchingCandidates({ mode: 'matching', evaluationTimeMs });
     const selected = app.State.matchingList.map(p => [p.name, p.shopname, p.__score, p.__slotScore]);
+    assert.ok(app.State.matchingScoredAll.length > 0);
+    assert.ok(app.State.matchingScoredAll.every(p => p.__detail.decay === Math.exp(-0.06 * 3)));
     assert.equal(calls.length, index + 1);
     const wave = app.evaluateWaveMatchingCandidates(evaluationTimeMs);
     assert.deepEqual(wave.matchingList.map(p => [p.name, p.shopname, p.__score, p.__slotScore]), selected);
@@ -475,12 +480,9 @@ test('Live three-group selection logs group ranks and bypasses population transf
     Object.fromEntries(event.allCandidatesColumns.map((key, index) => [key, values[index]])));
   assert(pool.every(p => ['same', 'higher'].includes(p.slotBucket)));
   assert(pool.every(p => Number.isInteger(p.slotRank) && p.slotRank > 0));
-  const unchangedShadow = event.analysisDiagnostics.comparisons.find(
+  const previousPolicyShadow = event.analysisDiagnostics.comparisons.find(
     comparison => comparison.id === 'yellow-phase-no-decay-through-4');
-  assert.deepEqual(
-    Array.from(unchangedShadow.candidates, p => p.name).sort(),
-    Array.from(app.State.matchingList, p => p.name).sort()
-  );
+  assert.equal(previousPolicyShadow.parameters.noDecayThroughCycleCount, 4);
   const selected = app.State.matchingList[0];
   assert.match(app.buildPlayerRankSummaryText(selected), /枠内/);
   app.copyToClipboard(selected.name, selected.name, selected.shopname);
@@ -1947,10 +1949,10 @@ test('Yellow no-decay cutoff is shared by scoring, phase judgment and live detai
       onlineBattleRankId: ViewerDomain.RUBY_ID, starCnt: 7,
       updateDate: '2026/10/29 17:00:00'
     };
-    for (const diffSec of [0, 100, 345, 4 * 345, 4 * 345 + 70, 5 * 345 - .001, 5 * 345, 5 * 345 + 30, 6 * 345]) {
+    for (const diffSec of [0, 100, 345, 2 * 345, 3 * 345 - .001, 3 * 345, 3 * 345 + 30, 4 * 345, 5 * 345, 6 * 345]) {
       const now = anchor + diffSec * 1000;
       const cycle = Math.floor(diffSec / 345);
-      const lambda = cycle <= 4 ? 0 : .06;
+      const lambda = cycle <= 2 ? 0 : .06;
       const expected = ViewerDomain.computePhaseMetrics(diffSec, 345, lambda, 90);
       const detail = ViewerApp.calcMatchingScoreDetail(player, { R7: 1 }, null, now);
       assert.equal(ViewerApp.getPhaseLambda('yellow', diffSec, 345), lambda);
@@ -1963,6 +1965,8 @@ test('Yellow no-decay cutoff is shared by scoring, phase judgment and live detai
       assert.equal(live.phaseError, expected.phaseError);
       assert.equal(ViewerApp.getPhaseLambda('pink', diffSec, 345), .03);
     }
+    assert.equal(ViewerApp.calcMatchingScoreDetail(player, { R7: 1 }, null, anchor + 3 * 345000).decay,
+      Math.exp(-.06 * 3));
     assert.equal(ViewerApp.getYellowPhaseScore(player, anchor - 1), 0);
     assert.equal(ViewerApp.isMatchingCandidateByPhase(player, anchor - 1), false);
     const missing = { ...player, updateDate: null };
@@ -2273,10 +2277,9 @@ test('saved shadow diagnostics and timing logs do not change production candidat
     assert.equal(record.scriptVersion, ViewerApp.ANALYSIS_SCRIPT_VERSION);
     assert.equal(record.matchingScriptVersion, ViewerMatching.MATCHING_SCRIPT_VERSION);
     assert.equal(record.scoringConfigSnapshot.effective.phaseError.yellowLambda, 0.06);
-    assert.equal(record.scoringConfigSnapshot.effective.phaseError.yellowNoDecayThroughCycleCount, 4);
-    const productionNames = record.candidates.map(p => `${p.name}|${p.shopname}`).sort();
+    assert.equal(record.scoringConfigSnapshot.effective.phaseError.yellowNoDecayThroughCycleCount, 2);
     const cutoffShadow = record.analysisDiagnostics.comparisons.find(c => c.id === 'yellow-phase-no-decay-through-4');
-    assert.deepEqual(cutoffShadow.candidates.map(p => `${p.name}|${p.shopname}`).sort(), productionNames);
+    assert.equal(cutoffShadow.parameters.noDecayThroughCycleCount, 4);
     for (const id of ['yellow-timing-anchor-58', 'yellow-timing-cycle-minus-32', 'yellow-timing-anchor-58-cycle-minus-32']) {
       const timing = record.analysisDiagnostics.comparisons.find(c => c.id === id);
       assert.equal(timing.timingCandidates.length, record.allCandidates.length);

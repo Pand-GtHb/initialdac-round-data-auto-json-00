@@ -1197,8 +1197,8 @@ test("scoring config resolves defaults, validates inputs and records effective v
   assert.equal(capped.phase.yellow.weight, 0.8);
   assert.equal(config.candidateSelection.slotAllocation.relativePopulationAdjustment.enabled, true);
   assert.equal(config.phaseError.yellowLambda, 0.06);
-  assert.equal(config.phaseError.yellowNoDecayThroughCycleCount, 4);
-  assert.equal(snapshot.effective.phaseError.yellowNoDecayThroughCycleCount, 4);
+  assert.equal(config.phaseError.yellowNoDecayThroughCycleCount, 2);
+  assert.equal(snapshot.effective.phaseError.yellowNoDecayThroughCycleCount, 2);
   assert.match(snapshot.phaseScoring.effectiveLambda, /yellowNoDecayThroughCycleCount/);
   assert.equal(config.phaseError.pinkLambda, 0.03);
   assert.equal(config.candidateSelection.areaBoost.recentMatch.enabled, false);
