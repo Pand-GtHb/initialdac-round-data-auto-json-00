@@ -124,7 +124,7 @@
   .log-export { flex: 1 1 260px; min-width: 0; margin: 6px 0; }
   .log-export[hidden] { display: none; }
   .log-export-controls { display: flex; gap: 6px; }
-  #wave-log-date { box-sizing: border-box; min-width: 0; height: 48px; padding: 4px 8px; border: 1px solid #ccc; border-radius: 6px; background: #fff; color: #222; font-family: inherit; font-size: 15px; }
+  #wave-log-date { box-sizing: border-box; min-width: 0; height: 48px; padding: 4px 8px; border: 1px solid #ccc; border-radius: 6px; background: #fff; color: #222; color-scheme: light; font-family: inherit; font-size: 15px; }
   #wave-log-save { flex: 1 1 auto; min-width: 0; height: 48px; padding: 6px; border: 1px solid #ccc; border-radius: 6px; background: #eee; color: #111; font-size: 15px; font-weight: bold; white-space: nowrap; }
   #wave-log-save:not(:disabled):hover { background: #ddd; }
   #wave-storage-usage { display: block; width: fit-content; max-width: 100%; margin-top: 4px; padding: 2px 4px; border-radius: 4px; background: rgba(255,255,255,.92); color: #111; font-size: 12px; overflow-wrap: anywhere; }
@@ -173,7 +173,7 @@
 </head>
 <body>
 <main>
-  <h1>MATCHING WAVE <small>MW011</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
+  <h1>MATCHING WAVE <small>MW012</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
   <dialog id="help-dialog" aria-labelledby="help-title">
     <h2 id="help-title">MATCHING WAVEのヘルプ</h2>
     <p id="source-note" class="muted">公開データの生成時刻を基準に過去120分以内の更新を使用します。WAVING中は60秒ごとに再取得し、Pauseで表示時刻と自動取得を停止します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。</p>
