@@ -1218,6 +1218,18 @@ test("import-format CSV supplements one legacy match without duplicating or over
   assert.equal(M.mergeImportCsv(merged.records, csv).skipped, 1);
 });
 
+test("CSV legacy matching includes new rows and uses the latest merged values", () => {
+  const first = { ...record({ date: "2026-11-01", opponent: "ABC", homeShop: "" }), id: "first" };
+  const fill = { ...first, id: "second", values: { ...first.values, homeShop: "店A" } };
+  const incompatible = { ...first, id: "third", values: { ...first.values, homeShop: "店B" } };
+  const merged = M.mergeImportCsv([], M.toImportCsv([first, fill, incompatible]));
+  assert.equal(merged.added, 2);
+  assert.equal(merged.updated, 1);
+  assert.deepEqual(merged.records.map(item => item.values.homeShop), ["店A", "店B"]);
+  const ambiguous = { ...first, id: "fourth" };
+  assert.throws(() => M.mergeImportCsv(merged.records, M.toImportCsv([ambiguous])), /自動照合できません/);
+});
+
 test("temporary numbers increment per match date and card and survive restored counters", () => {
   const values = { ...M.newDraft().values, date: "2026-11-16", card: "SHA" };
   const first = M.nextTemporaryNo([], undefined, values);

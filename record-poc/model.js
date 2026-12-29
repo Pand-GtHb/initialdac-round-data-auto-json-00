@@ -1021,6 +1021,31 @@
     const result = [...records];
     const byId = new Map(result.map((record, index) => [record.id, index]));
     const byTemporaryNo = temporaryNoIndex(result);
+    let legacyGroups = null;
+    const legacyKey = values => values.date
+      ? JSON.stringify([values.date, searchText(values.opponent)]) : null;
+    function indexLegacy(record, index) {
+      if (!legacyGroups || !record.values.date || !record.values.opponent) return;
+      const key = legacyKey(record.values);
+      if (!legacyGroups.has(key)) legacyGroups.set(key, new Set());
+      legacyGroups.get(key).add(index);
+    }
+    function replaceResult(index, record) {
+      if (legacyGroups) {
+        const previous = result[index];
+        const oldKey = previous.values.opponent ? legacyKey(previous.values) : null;
+        const newKey = record.values.opponent ? legacyKey(record.values) : null;
+        if (oldKey !== newKey) {
+          const group = legacyGroups.get(oldKey);
+          if (group) {
+            group.delete(index);
+            if (!group.size) legacyGroups.delete(oldKey);
+          }
+          indexLegacy(record, index);
+        }
+      }
+      result[index] = record;
+    }
     const seen = new Set();
     const seenTemporaryNos = new Set();
     let added = 0, updated = 0;
@@ -1079,12 +1104,17 @@
         const merged = mergeMissingValues(current, record);
         if (merged.record.temporaryNo) byTemporaryNo.set(merged.record.temporaryNo, index);
         if (merged.changed) {
-          result[index] = merged.record;
+          replaceResult(index, merged.record);
           updated++;
         } else skipped++;
         continue;
       }
-      const matches = result.map((current, index) => ({ current, index }))
+      if (!legacyGroups) {
+        legacyGroups = new Map();
+        result.forEach(indexLegacy);
+      }
+      const matches = [...(legacyGroups.get(legacyKey(record.values)) || [])]
+        .map(index => ({ current: result[index], index }))
         .filter(({ current }) => !(current.id.startsWith("excel-datano:") && record.id.startsWith("excel-datano:")) &&
           sameLegacyMatch(current, record));
       if (matches.some(({ current }) => current.temporaryNo || record.temporaryNo)) {
@@ -1098,13 +1128,14 @@
         const merged = mergeMissingValues(current, record);
         if (merged.record.temporaryNo) byTemporaryNo.set(merged.record.temporaryNo, index);
         if (merged.changed) {
-          result[index] = merged.record;
+          replaceResult(index, merged.record);
           updated++;
         } else skipped++;
         continue;
       }
       byId.set(id, result.length);
       if (record.temporaryNo) byTemporaryNo.set(record.temporaryNo, result.length);
+      indexLegacy(record, result.length);
       result.push(record);
       added++;
     }

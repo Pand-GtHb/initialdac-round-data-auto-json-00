@@ -2713,12 +2713,14 @@ test('regular export includes record sends, not copy history, and stops on read 
     });
     vm.runInContext(source, context);
     assert.equal(context.ViewerApp.exportCopyRecovery20261025, undefined);
-    await context.ViewerApp.exportTodayViewerLogsAsJSON();
+    const success = await context.ViewerApp.exportTodayViewerLogsAsJSON();
     assert(transactions.every(tx => tx.mode === 'readonly'));
     if (failure) {
+      assert.equal(success, false);
       assert.equal(downloads.length, 0);
       assert(messages.some(message => /失敗|中止/.test(message)));
     } else {
+      assert.equal(success, true);
       const payload = JSON.parse(downloads[0]);
       assert.equal(payload.dateKey, '20261025');
       assert.deepEqual(payload.recordSendEvents, records.slice(1, 3));

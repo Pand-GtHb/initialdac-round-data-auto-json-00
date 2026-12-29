@@ -11,6 +11,7 @@ function createBridge() {
     return elements[id] ||= {
       hidden: false, textContent: "", style: {}, attrs: {},
       addEventListener(type, fn) { this[type] = fn; },
+      dispatchEvent(event) { this[event.type]?.(event); },
       setAttribute(key, value) { this.attrs[key] = value; },
       hasAttribute(key) { return Object.hasOwn(this.attrs, key); },
       contains() { return false; }
@@ -26,18 +27,26 @@ function createBridge() {
     matchingScoredAll: [], matchingList: [], currentView: "matching", monitorTimer: 1,
     matchingContext: { mode: "preview", clickedAtMs: Date.now(), evaluationTimeMs: Date.now() }
   };
-  let sent = null, sentContext = null, snapshot = null, tick, observe, starts = 0, theme = null, waveAuto = null, now = Date.now();
+  let sent = null, sentContext = null, snapshot = null, tick, observe, reloadChanged, reloadState;
+  let starts = 0, theme = null, waveAuto = null, waveLog = null, now = Date.now();
+  const mutations = [];
   const graph = {
     waveRevision: 0,
     getWaveSelectionMode: () => "byScore",
     setWaveVisible() {},
     setWaveTheme(value) { theme = value; },
     setWaveAutoUpdate(value) { waveAuto = value; },
+    setWaveLogState(value) { waveLog = value; },
+    setWaveReloadState(value) { reloadState = value; },
     acceptViewerSnapshot(value) { snapshot = value; return true; }
   };
   element("waveFrame").contentWindow = graph;
   element("waveFrame").contentDocument = { body: {} };
   const auto = element("autoUpdateCheckbox");
+  const reloadClasses = new Set();
+  element("reloadBtn").classList = { contains: value => reloadClasses.has(value) };
+  element("reloadViewerTime").textContent = "12:00";
+  element("reloadViewerTime").title = "Viewer読込済み更新時刻: 12:00";
   auto.checked = true;
   auto.dispatchEvent = event => auto[event.type]();
   const app = {
@@ -60,9 +69,10 @@ function createBridge() {
     }
   };
   const window = { ViewerApp: app, ViewerMatching: { getCandidateSelectionScore: p => p.score },
-    ViewerUtils: { normalize: text => String(text).normalize("NFKC").trim().toLowerCase() } };
+    ViewerUtils: { normalize: text => String(text).normalize("NFKC").trim().toLowerCase() },
+    innerWidth: 375, addEventListener() {} };
   const document = {
-    hidden: false, documentElement: { dataset: {} }, body: { classList: { toggle() {} } },
+    hidden: false, documentElement: { dataset: {} }, body: { classList: { toggle() {}, contains() { return false; } } },
     getElementById: element,
     addEventListener(type, fn) { listeners[type] = fn; }
   };
@@ -70,6 +80,7 @@ function createBridge() {
     window, document, console, Date: class extends Date { static now() { return now; } }, Map, Set,
     Event: class { constructor(type) { this.type = type; } },
     setInterval(fn) { tick = fn; },
+    MutationObserver: class { constructor(fn) { mutations.push(fn); reloadChanged = fn; } observe() {} },
     IntersectionObserver: class { constructor(fn) { observe = fn; } observe() {} },
     ResizeObserver: class { observe() {} disconnect() {} }
   };
@@ -79,7 +90,9 @@ function createBridge() {
   window.matchingWaveStart();
   return { state, player, app, window, listeners, element, tick, snapshot: () => snapshot, sent: () => sent,
     sentContext: () => sentContext,
-    starts: () => starts, theme: () => theme, waveAuto: () => waveAuto, advance: ms => { now += ms; } };
+    starts: () => starts, theme: () => theme, waveAuto: () => waveAuto, advance: ms => { now += ms; },
+    reloadChanged: () => reloadChanged(), reloadState: () => reloadState, reloadClasses,
+    logChanged: () => mutations[0](), waveLog: () => waveLog };
 }
 
 test("MW status shows generation and displayed times with formatted counts", () => {
@@ -87,7 +100,7 @@ test("MW status shows generation and displayed times with formatted counts", () 
   const start = html.indexOf("function showStatus() {");
   const end = html.indexOf("function setRunning(", start);
   assert.ok(start >= 0 && end > start);
-  const status = { classList: { add() {} }, replaceChildren(...children) { this.children = children; } };
+  const status = { dataset: {}, classList: { add() {} }, replaceChildren(...children) { this.children = children; } };
   const document = { createElement: () => ({
     textContent: "", children: [], append(...children) { this.children.push(...children); }
   }) };
@@ -108,9 +121,99 @@ test("MW status shows generation and displayed times with formatted counts", () 
   assert.equal(status.children[5].textContent, "");
   assert.equal(status.children[6].textContent, "09:32:03");
   assert.equal(status.children[7].textContent, "データとの差 16分");
+  assert.equal(status.dataset.ageState, "red");
+  for (const [seconds, color] of [[-1, "unknown"], [0, "green"], [539, "green"],
+    [540, "yellow"], [779, "yellow"], [780, "red"]]) {
+    context.current = generated + seconds;
+    context.showStatus();
+    assert.equal(status.dataset.ageState, color);
+  }
   context.current = generated + 24 * 3600;
   context.showStatus();
   assert.equal(status.children[5].textContent, "26年12月26日（土）");
+});
+
+test("MW reload mirrors Viewer update time and alert state", () => {
+  const bridge = createBridge();
+  bridge.reloadChanged();
+  assert.equal(bridge.reloadState().time, "12:00");
+  assert.equal(bridge.reloadState().alert, false);
+  assert.equal(bridge.reloadState().compact, false);
+  bridge.element("reloadViewerTime").textContent = "12:15";
+  bridge.reloadClasses.add("update-alert");
+  bridge.reloadChanged();
+  assert.equal(bridge.reloadState().time, "12:15");
+  assert.equal(bridge.reloadState().alert, true);
+  bridge.reloadClasses.delete("update-alert");
+  bridge.window.innerWidth = 320;
+  bridge.reloadChanged();
+  assert.equal(bridge.reloadState().alert, false);
+  assert.equal(bridge.reloadState().compact, true);
+});
+
+test("MW log export shares Viewer date, button state, and storage usage", async () => {
+  const bridge = createBridge();
+  const date = bridge.element("logExportDate");
+  const button = bridge.element("analysisLogBtn");
+  const usage = bridge.element("copyStorageUsage");
+  let savedDate = null;
+  bridge.app.exportTodayViewerLogsAsJSON = async () => { savedDate = date.value; return true; };
+  date.value = "2026-12-27";
+  usage.textContent = "localStorage使用量：0.70 MiB";
+  bridge.element("waveFrame").load();
+  assert.equal(bridge.waveLog().date, "2026-12-27");
+  assert.equal(bridge.waveLog().usage, usage.textContent);
+
+  bridge.window.matchingWaveSetLogDate("2026-12-28");
+  assert.equal(date.value, "2026-12-28");
+  assert.equal(bridge.waveLog().date, "2026-12-28");
+  await bridge.window.matchingWaveExportLog("");
+  assert.equal(savedDate, "");
+
+  date.value = "2026-12-26";
+  date.dispatchEvent({ type: "change" });
+  assert.equal(bridge.waveLog().date, "2026-12-26");
+  button.disabled = true;
+  usage.textContent = "localStorage使用量：取得失敗";
+  bridge.logChanged();
+  assert.equal(bridge.waveLog().disabled, true);
+  assert.equal(bridge.waveLog().usage, usage.textContent);
+  await assert.rejects(bridge.window.matchingWaveExportLog(""), /利用できません/);
+  button.disabled = false;
+  bridge.app.exportTodayViewerLogsAsJSON = async () => false;
+  await assert.rejects(bridge.window.matchingWaveExportLog(""), /Viewerのログ/);
+});
+
+test("LOG日付の変更・保存はMWの評価を無効化しない", async () => {
+  const bridge = createBridge();
+  const date = bridge.element("logExportDate");
+  const dispatch = date.dispatchEvent;
+  date.dispatchEvent = function (event) {
+    dispatch.call(this, event);
+    if (event.type === "change") bridge.listeners.change({ target: this });
+  };
+  bridge.app.exportTodayViewerLogsAsJSON = async () => true;
+  const starts = bridge.starts();
+  assert.ok(bridge.window.getMatchingWaveLogContext());
+  bridge.window.matchingWaveSetLogDate("2026-12-28");
+  assert.ok(bridge.window.getMatchingWaveLogContext());
+  await bridge.window.matchingWaveExportLog("2026-12-28");
+  bridge.tick();
+  assert.ok(bridge.window.getMatchingWaveLogContext());
+  assert.equal(bridge.starts(), starts);
+  bridge.listeners.change({ target: bridge.element("myRankSelect") });
+  assert.equal(bridge.window.getMatchingWaveLogContext(), null);
+});
+
+test("MW scores carry their own phase even when the wave excludes old data", () => {
+  const bridge = createBridge();
+  bridge.player.updateDate = "2026/12/21 08:00:00";
+  bridge.advance(10000);
+  bridge.tick();
+  const snapshot = bridge.snapshot();
+  assert.equal(snapshot.dataset.records[0].wavePhase, undefined);
+  assert.equal(snapshot.scores.predicted[0].wavePhase.anchorAtMs, 1797818400000);
+  assert.equal(snapshot.scores.predicted[0].wavePhase.cycleSec, 340);
 });
 
 test("MW marker layout handles populations exceeding the argument limit", () => {
@@ -677,7 +780,8 @@ test("店舗名は画面幅に合わせて中央を省略し、幅が戻れば�
 test("名前は表示幅に収まるよう縮小し、幅が戻れば元の大きさに戻す", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
   const source = html.slice(html.indexOf("function fitScoreNames("), html.indexOf("function fitScoreShops("));
-  const name = { textContent: "全角六文字名前", clientWidth: 60, style: { fontSize: "" } };
+  const name = { textContent: "全角六文字名前", clientWidth: 60, style: { fontSize: "" },
+    getBoundingClientRect() { return { width: this.clientWidth }; } };
   const ctx = { save() {}, restore() {}, measureText: () => ({ width: 120 }) };
   const context = { ctx, window: { getComputedStyle: () => ({ font: "bold 20px sans-serif", fontSize: "20px" }) } };
   vm.runInNewContext(source, context);
@@ -1032,6 +1136,16 @@ test("吹き出しは再描画後も選択でき、引き出し線を維持す�
   context.showScoreboard([{ score: markers[0].score, item: null }], [], new Set());
   assert.equal(board.children[0].querySelector(".score-card-phase").textContent, "Ph：1 ＋5秒");
   context.showScoreboard([{ score: { ...markers[0].score, unique: false }, item: null }], [], new Set());
+  assert.equal(board.children[0].querySelector(".score-card-phase").textContent, "Ph：不明");
+  const outsideWave = { ...markers[0].score, wavePhase: { anchorAtMs: 100000, cycleSec: 30, anchorType: "last-update" } };
+  context.state = { identityRecords: new Map() };
+  context.showScoreboard([{ score: outsideWave, item: null }], [], new Set());
+  assert.equal(board.children[0].querySelector(".score-card-phase").textContent, "Ph：1 ＋5秒");
+  outsideWave.wavePhase = { anchorAtMs: null, cycleSec: 30, anchorType: "unavailable" };
+  context.showScoreboard([{ score: outsideWave, item: null }], [], new Set());
+  assert.equal(board.children[0].querySelector(".score-card-phase").textContent, "Ph：不明");
+  outsideWave.wavePhase = { anchorAtMs: 200000, cycleSec: 30, anchorType: "last-update" };
+  context.showScoreboard([{ score: outsideWave, item: null }], [], new Set());
   assert.equal(board.children[0].querySelector(".score-card-phase").textContent, "Ph：不明");
   for (const [rank, rows] of [[3, ["★★★★"]], [4, ["★★★★", "★"]], [5, ["★★★★", "★★"]], [7, ["★★★★", "★★★★"]]]) {
     const ruby = context.createScoreCard({ ...markers[0].score, testRank: rank }, markers[0].item, true);

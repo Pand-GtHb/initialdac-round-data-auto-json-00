@@ -6688,14 +6688,14 @@ async function exportTodayViewerLogsAsJSON() {
       activeDb = await initLogDB();
     } catch (error) {
       logError(`分析JSON出力中止：IndexedDB初期化失敗：${error.message}`);
-      return;
+      return false;
     }
   }
 
   if (!activeDb) {
 
     logError("分析JSON出力中止：IndexedDBが未初期化です");
-    return;
+    return false;
 
   } else {
 
@@ -6768,7 +6768,7 @@ async function exportTodayViewerLogsAsJSON() {
       console.error(
         e
       );
-      return;
+      return false;
 
     }
 
@@ -6791,6 +6791,7 @@ async function exportTodayViewerLogsAsJSON() {
     `分析JSON出力完了: ${filename}`
   );
 
+  return true;
 }
 
 

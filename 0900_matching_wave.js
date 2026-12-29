@@ -7,6 +7,10 @@
   const panel = document.getElementById("wavePanel");
   const status = document.getElementById("waveBridgeStatus");
   const autoUpdateCheckbox = document.getElementById("autoUpdateCheckbox");
+  const reloadButton = document.getElementById("reloadBtn");
+  const logDate = document.getElementById("logExportDate");
+  const logButton = document.getElementById("analysisLogBtn");
+  const storageUsage = document.getElementById("copyStorageUsage");
   const intervalMs = 10000;
   let visible = false, intersecting = false, running = false, reloading = false, resizeObserver = null;
   let evaluation = null, evaluatedInputs = null, lastEvaluation = 0, lastSearch = null;
@@ -55,6 +59,12 @@
     return { generatedAt: state.generatedAt, records };
   }
 
+  function candidatePhase(player) {
+    const timing = app.getCandidateTimingLog(player, Date.now());
+    return { anchorAtMs: timing.phaseAnchorAtMs, cycleSec: timing.cycleSec,
+      anchorType: timing.phaseAnchorType };
+  }
+
   function candidateLists(population) {
     const counts = new Map();
     for (const player of population) {
@@ -71,7 +81,7 @@
         area: app.getAreaDisplayName(player.__recordOnly ? player.__homeArea ?? "" : player.area),
         pink: app.isCopiedPlayer(player), starCnt: player.starCnt, pridePoint: player.pridePoint,
         onlineBattleRankId: player.onlineBattleRankId, rank: index + 1,
-        value: Number.isFinite(value) ? value : null };
+        value: Number.isFinite(value) ? value : null, wavePhase: candidatePhase(player) };
     };
     const scored = evaluation.matchingScoredAll.map(player => ({ player, value: score(player) }));
     const byScore = scored
@@ -171,7 +181,7 @@
     visible = mode === "wave";
     panel.hidden = !visible;
     document.body.classList.toggle("wave-active", visible);
-    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW010";
+    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW011";
     updateVisibility();
   };
   window.setMatchingWaveTheme = theme => {
@@ -225,6 +235,55 @@
   };
   window.matchingWavePhaseInfo = () => app.getManualPhaseInfo();
 
+  function syncLogState() {
+    frame.contentWindow?.setWaveLogState?.({
+      date: logDate?.value || "",
+      disabled: !logDate || !logButton || logButton.disabled,
+      usage: storageUsage?.textContent || "localStorage使用量：取得失敗"
+    });
+  }
+  window.matchingWaveSetLogDate = value => {
+    if (!logDate || typeof value !== "string") throw new Error("Viewerの日付設定を利用できません。");
+    logDate.value = value;
+    if (logDate.value !== value) throw new Error("日付が不正です。");
+    logDate.dispatchEvent(new Event("input", { bubbles: true }));
+    logDate.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  window.matchingWaveExportLog = async value => {
+    if (!logButton || logButton.disabled || typeof app.exportTodayViewerLogsAsJSON !== "function") {
+      throw new Error("ViewerのLOG保存を利用できません。");
+    }
+    window.matchingWaveSetLogDate(value);
+    if (!await app.exportTodayViewerLogsAsJSON()) throw new Error("Viewerのログを確認してください。");
+  };
+  logDate?.addEventListener("input", syncLogState);
+  logDate?.addEventListener("change", syncLogState);
+  const logObserver = new MutationObserver(syncLogState);
+  if (logButton) logObserver.observe(logButton, { attributes: true, attributeFilter: ["disabled"] });
+  if (storageUsage) logObserver.observe(storageUsage, { childList: true, characterData: true, subtree: true });
+
+  function syncReloadState() {
+    if (!reloadButton) return;
+    const time = document.getElementById("reloadViewerTime");
+    frame.contentWindow?.setWaveReloadState?.({
+      time: time?.textContent || "--:--",
+      title: time?.title || "Viewer読込済み更新時刻: 未取得",
+      alert: reloadButton.classList.contains("update-alert"),
+      compact: window.innerWidth <= 350,
+      viewportWidth: window.innerWidth,
+      recordToolbar: document.body.classList.contains("record-toolbar")
+    });
+  }
+  if (reloadButton) {
+    const reloadObserver = new MutationObserver(syncReloadState);
+    reloadObserver.observe(reloadButton, {
+      attributes: true, attributeFilter: ["class", "title", "aria-label"],
+      childList: true, characterData: true, subtree: true
+    });
+    reloadObserver.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    window.addEventListener("resize", syncReloadState);
+  }
+
   frame.addEventListener("load", () => {
     running = false;
     evaluation = null;
@@ -240,6 +299,8 @@
     resizeObserver.observe(body);
     window.setMatchingWaveTheme(window.recordTheme || "light");
     frame.contentWindow?.setWavePhaseInfo?.(app.getManualPhaseInfo());
+    syncReloadState();
+    syncLogState();
     if (autoUpdateCheckbox) frame.contentWindow?.setWaveAutoUpdate?.(autoUpdateCheckbox.checked);
     updateVisibility();
   });
@@ -252,7 +313,7 @@
   }).observe(frame);
   document.addEventListener("visibilitychange", updateVisibility);
   document.addEventListener("change", event => {
-    if (!panel.contains(event.target) && running) {
+    if (event.target !== logDate && !panel.contains(event.target) && running) {
       evaluatedInputs = null;
       targets.clear();
     }

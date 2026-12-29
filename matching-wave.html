@@ -20,14 +20,24 @@
   p { line-height: 1.6; margin: 6px 0; }
   .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 14px 0; }
   .toolbar > button { flex-shrink: 0; white-space: nowrap; }
-  :root.viewer-linked .toolbar { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 4px; }
+  :root.viewer-linked .toolbar { --viewer-inset: 12px; display: grid; grid-template-columns: calc((100% - var(--viewer-inset) - 10px - 5.75rem)/2) calc((100% - 12px)/4) repeat(2,minmax(0,1fr)); gap: 4px; }
+  :root.viewer-linked.viewer-record-toolbar .toolbar { --viewer-inset: 0px; }
+  :root.viewer-linked.viewer-compact .toolbar { grid-template-columns: calc((100% - var(--viewer-inset) - 10px - 4.25rem)/2) calc((100% - 12px)/4) repeat(2,minmax(0,1fr)); }
   :root.viewer-linked .toolbar button { min-width: 0; padding: 8px 2px; font-size: clamp(10px,3vw,15px); white-space: nowrap; }
+  :root.viewer-linked .toolbar .selection-mode button { height: 48px; font-size: clamp(8px,2.1vw,15px); }
+  :root.viewer-linked #toggle { height: 48px; }
   :root.viewer-linked .selection-mode:not([hidden]) { display: contents; }
   :root.viewer-linked #reload-control { position: relative; min-width: 0; height: 48px; }
-  :root.viewer-linked #refresh { width: 100%; height: 100%; padding: 2px 2px 20px; }
-  #wave-auto-label { position: absolute; bottom: 3px; left: 0; right: 0; display: flex; justify-content: center; align-items: center; gap: 2px; color: white; font-size: 10px; line-height: 14px; cursor: pointer; }
+  :root.viewer-linked #refresh { box-sizing: border-box; width: 100%; height: 100%; padding: 3px 72px 3px 2px; border: 1px solid #ccc; border-radius: 6px; background: #0078d4; color: white; font-size: 15px; font-weight: bold; line-height: 18px; white-space: normal; box-shadow: 0 2px 4px rgba(0,0,0,.15); }
+  :root.viewer-linked #refresh.update-alert { background: #ff8800; color: #fff; }
+  .reload-viewer-time-group, .reload-button-label { display: inline-block; white-space: nowrap; }
+  .reload-viewer-time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  :root.viewer-small .reload-viewer-time { font-size: 16px; }
+  .reload-button-label { font-size: clamp(11px,calc(var(--viewer-viewport,100vw) * .0375 - 3.125px),15px); line-height: 18px; }
+  .reload-button-label::before { content: "🔄 "; }
+  #wave-auto-label { position: absolute; bottom: 4px; right: max(4px,calc((100% - 232px)/2)); z-index: 1; display: flex; align-items: center; gap: 2px; color: white; font-size: clamp(10px,calc(var(--viewer-viewport,100vw) * .028),15px); line-height: 18px; white-space: nowrap; cursor: pointer; }
   #wave-auto-label[hidden] { display: none; }
-  #wave-auto { width: 13px; height: 13px; margin: 0; accent-color: white; }
+  #wave-auto { width: 12px; height: 12px; margin: 0; accent-color: white; }
   button { border: 1px solid #6aa9be; border-radius: 7px; background: #18536b; color: white; font: inherit; padding: 8px 13px; cursor: pointer; }
   button:not(.score-card):hover { background: #266d85; }
   button:focus-visible { outline: 3px solid #fbe495; }
@@ -52,7 +62,7 @@
   .score-card.ghost { position: absolute; margin: 0; pointer-events: none; }
   button.score-card { width: 100%; text-align: left; font-family: inherit; cursor: pointer; }
   .score-card.predicted { background: #d3ecff; border-color: #1663b6; color: #123457; }
-  .score-card-info { display: grid; grid-template-columns: max-content minmax(0,1fr); min-width: 0; column-gap: 8px; row-gap: 2px; align-items: center; }
+  .score-card-info { display: grid; grid-template-columns: calc(2ch + 2em) fit-content(40%) minmax(0,1fr); min-width: 0; row-gap: 2px; align-items: center; }
   .score-card-heading { grid-column: 1 / -1; display: flex; align-items: center; min-width: 0; white-space: nowrap; }
   .score-card-number { flex: 0 0 calc(2ch + 1em); margin-right: 1em; text-align: right; }
   .score-card-rank { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; }
@@ -62,11 +72,11 @@
   .score-card-stars > span:first-child { grid-area: 1 / 1; justify-self: start; }
   .score-card-stars > span:nth-child(2) { grid-area: 2 / 1; justify-self: center; }
   .score-card-pride-text { position: absolute; left: 0; top: 50%; transform: translateY(-50%); font-size: 1.4em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .score-card-name { grid-column: 1 / -1; grid-row: 2; min-width: 0; font-size: 26px; white-space: nowrap; overflow: hidden; }
+  .score-card-name { grid-column: 2 / -1; grid-row: 2; min-width: 0; font-size: 26px; white-space: nowrap; overflow: hidden; }
   .score-card-area, .score-card-shop { font-size: 15px; }
-  .score-card-area { grid-column: 1; grid-row: 3; }
-  .score-card-shop { grid-column: 2 / -1; grid-row: 3; min-width: 0; overflow: hidden; }
-  .score-card-phase { flex: 1 1 0; min-width: 0; margin-left: auto; color: #374151; font-size: 18px; text-align: right; }
+  .score-card-area { grid-column: 2; grid-row: 3; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .score-card-shop { grid-column: 3; grid-row: 3; min-width: 0; margin-left: .5em; overflow: hidden; }
+  .score-card-phase { flex: 1 1 0; min-width: 0; margin-left: auto; color: #374151; font-size: 21px; text-align: right; }
   .score-card.predicted .score-card-phase { color: #123e69; }
   .score-card.pink { background: #ffd2e6; color: #5c1036; }
   .score-card.predicted.pink { background: #ebd5fa; color: #4b1f5f; }
@@ -77,6 +87,8 @@
   .score-card.search .score-card-phase { color: #123d22; }
   .score-card.search-match, .score-card.search { border-color: #d21f2b; box-shadow: inset 0 0 0 3px #d21f2b, 0 0 0 2px #d21f2b; }
   #phase-controls { margin: 8px 0; }
+  #phase-controls[open] { width: fit-content; max-width: 100%; padding: 0 10px 6px; background: rgba(255,255,255,0.92); color: #173044; border: 1px solid rgba(148,163,184,0.45); border-radius: 12px; }
+  #phase-controls[open] summary { padding-left: 0; border: 0; background: transparent; }
   #phase-controls summary { cursor: pointer; font-weight: bold; list-style-position: inside; }
   .phase-summary-value { display: inline-block; white-space: nowrap; margin-right: .75em; }
   #phase-controls[open] .phase-summary-values { display: none; }
@@ -108,12 +120,24 @@
   .status-grid { display: grid; grid-template-columns: repeat(4,max-content); column-gap: .35em; white-space: nowrap; }
   .status-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .status.error { color: #ac201d; }
+  .status-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 10px; }
+  .log-export { flex: 1 1 260px; min-width: 0; margin: 6px 0; }
+  .log-export[hidden] { display: none; }
+  .log-export-controls { display: flex; gap: 6px; }
+  #wave-log-date { box-sizing: border-box; min-width: 0; height: 48px; padding: 4px 8px; border: 1px solid #ccc; border-radius: 6px; background: #fff; color: #222; font-family: inherit; font-size: 15px; }
+  #wave-log-save { flex: 1 1 auto; min-width: 0; height: 48px; padding: 6px; border: 1px solid #ccc; border-radius: 6px; background: #eee; color: #111; font-size: 15px; font-weight: bold; white-space: nowrap; }
+  #wave-log-save:not(:disabled):hover { background: #ddd; }
+  #wave-storage-usage { display: block; width: fit-content; max-width: 100%; margin-top: 4px; padding: 2px 4px; border-radius: 4px; background: rgba(255,255,255,.92); color: #111; font-size: 12px; overflow-wrap: anywhere; }
+  #wave-log-error { margin: 4px 0 0; color: #ac201d; font-size: 12px; }
   #phase-controls summary, #status, #reload-error, #auto-error {
     width: fit-content; max-width: 100%; padding: 6px 10px;
     background: rgba(255,255,255,0.92); color: #173044;
     border: 1px solid rgba(148,163,184,0.45); border-radius: 12px;
   }
   #status.error, #reload-error, #auto-error { color: #ac201d; }
+  #status.status-grid[data-age-state="green"] { background: #d7f0dd; }
+  #status.status-grid[data-age-state="yellow"] { background: #fff1bd; }
+  #status.status-grid[data-age-state="red"] { background: #f9d6d3; }
   :root[data-theme="dark"] .legend { color: #c5d5e5; }
   :root[data-theme="dark"] .muted { color: #afc4d6; }
   :root[data-theme="dark"] .status { color: #c6e7ff; }
@@ -130,13 +154,14 @@
     .selection-mode button { min-width: 0; white-space: normal; line-height: 1.2; }
     .scoreboard { gap: 4px; }
     .score-card { padding: 4px; border-width: 2px; font-size: clamp(10px,3vw,14px); }
-    .score-card-info { column-gap: 3px; }
     .score-card-rank { gap: 2px; font-size: .92em; }
     .score-card-rank img { width: 2.4em; height: 2.4em; }
     .score-card-name { font-size: clamp(16px,5vw,24px); }
-    .score-card-phase { font-size: clamp(14px,4vw,18px); }
+    .score-card-phase { font-size: clamp(16px,4.5vw,21px); }
     .score-card-area, .score-card-shop { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .85em; }
   }
+  :root.viewer-narrow .reload-button-label::before { content: none; }
+  :root.viewer-wide #wave-auto-label { top: 50%; bottom: auto; transform: translateY(-50%); }
   @media (max-width: 500px) {
     .phase-controls { grid-template-columns: 1fr; }
   }
@@ -148,7 +173,7 @@
 </head>
 <body>
 <main>
-  <h1>MATCHING WAVE <small>MW010</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
+  <h1>MATCHING WAVE <small>MW011</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
   <dialog id="help-dialog" aria-labelledby="help-title">
     <h2 id="help-title">MATCHING WAVEのヘルプ</h2>
     <p id="source-note" class="muted">公開データの生成時刻を基準に過去120分以内の更新を使用します。WAVING中は60秒ごとに再取得し、Pauseで表示時刻と自動取得を停止します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。</p>
@@ -184,7 +209,17 @@
       <span id="phase-error" class="status error" role="alert"></span>
     </div>
   </details>
-  <p id="status" class="status" role="status">公開データを取得しています…</p>
+  <div class="status-actions">
+    <p id="status" class="status" role="status">公開データを取得しています…</p>
+    <div id="wave-log-export" class="log-export" hidden>
+      <div class="log-export-controls">
+        <input id="wave-log-date" type="date" title="Today" aria-label="LOG保存日">
+        <button id="wave-log-save" type="button" disabled>📊 LOG保存</button>
+      </div>
+      <span id="wave-storage-usage"></span>
+      <p id="wave-log-error" role="alert" hidden></p>
+    </div>
+  </div>
   <p id="reload-error" class="status error" role="alert" hidden></p>
   <p id="auto-error" class="status error" role="alert" hidden></p>
   <p id="viewer-status" class="status" role="status" hidden></p>
@@ -396,9 +431,9 @@ function getSearchHighlights(scoreMarkers) {
 }
 function fitScoreNames(board) {
   ctx.save();
-  for (const name of board.querySelectorAll(".score-card-name")) {
+  for (const name of board.querySelectorAll(".score-card-name, .score-card-area")) {
     name.style.fontSize="";
-    const width=name.clientWidth;
+    const width=name.getBoundingClientRect().width;
     if (!width) continue;
     const style=window.getComputedStyle(name);
     ctx.font=style.font;
@@ -749,10 +784,12 @@ function showScoreboard(scoreMarkers,searchMarkers,highlights,before=null) {
     }
   }
   const cards=[...board.children];
-  const updatePhase=(card,record)=>{
-    const phase=record?.phase, elapsed=current-phase?.anchorAtMs/1000;
+  const updatePhase=(card,record,score)=>{
+    const phase=score?.wavePhase ?? record?.phase, elapsed=current-phase?.anchorAtMs/1000;
     let label="Ph：不明";
-    if (phase && Number.isFinite(elapsed) && elapsed>=0 && Number.isFinite(phase.cycleSec) && phase.cycleSec>0) {
+    if (phase && (!score?.wavePhase || ["last-update","pink-last-match"].includes(phase.anchorType)) &&
+        Number.isFinite(phase.anchorAtMs) && phase.anchorAtMs>0 &&
+        Number.isFinite(elapsed) && elapsed>=0 && Number.isFinite(phase.cycleSec) && phase.cycleSec>0) {
       const nearest=Math.max(1,Math.round(elapsed/phase.cycleSec));
       const offset=Math.round(elapsed-nearest*phase.cycleSec);
       label=`Ph：${nearest} ${offset>=0?"＋":"－"}${Math.abs(offset)}秒`;
@@ -761,8 +798,8 @@ function showScoreboard(scoreMarkers,searchMarkers,highlights,before=null) {
     if (element.textContent!==label) element.textContent=label;
   };
   scoreMarkers.forEach(({score,item},i)=>updatePhase(cards[i],item?.event?.record ||
-    (score.unique ? state?.identityRecords?.get(score.identity) : null)));
-  searchMarkers.forEach(({item},i)=>updatePhase($("search-results").children[i],item.event?.record));
+    (score.unique ? state?.identityRecords?.get(score.identity) : null),score));
+  searchMarkers.forEach(({score,item},i)=>updatePhase($("search-results").children[i],item.event?.record,score));
   fitScoreHeadings(board);
   fitScoreHeadings($("search-results"));
   if (!board.hidden && scoreShopWidth!==chart.clientWidth) {
@@ -1031,6 +1068,7 @@ function showStatus() {
   const status=$("status");
   status.replaceChildren(...cells);
   status.classList.add("status-grid");
+  status.dataset.ageState=age<0 ? "unknown" : age<9 ? "green" : age<13 ? "yellow" : "red";
 }
 function setRunning(enabled) {
   const wasRunning=running;
@@ -1087,6 +1125,52 @@ $("refresh").addEventListener("click",async()=>{
 });
 if (viewerLinked) {
   window.waveRevision=0;
+  window.setWaveLogState=({date,disabled,usage})=>{
+    $("wave-log-export").hidden=false;
+    $("wave-log-date").value=date;
+    $("wave-log-save").disabled=disabled;
+    $("wave-storage-usage").textContent=usage;
+  };
+  $("wave-log-date").addEventListener("input",event=>{
+    try {
+      window.parent.matchingWaveSetLogDate(event.target.value);
+      $("wave-log-error").hidden=true;
+    } catch (error) {
+      $("wave-log-error").textContent=`LOG保存日を変更できません：${error.message}`;
+      $("wave-log-error").hidden=false;
+    }
+  });
+  $("wave-log-save").addEventListener("click",async()=>{
+    try {
+      await window.parent.matchingWaveExportLog($("wave-log-date").value);
+      $("wave-log-error").hidden=true;
+    } catch (error) {
+      $("wave-log-error").textContent=`LOG保存を開始できません：${error.message}`;
+      $("wave-log-error").hidden=false;
+    }
+  });
+  const reloadTime=document.createElement("span"), reloadGroup=document.createElement("span");
+  const reloadLabel=document.createElement("span");
+  reloadTime.className="reload-viewer-time";
+  reloadTime.textContent="--:--";
+  reloadTime.setAttribute("aria-live","polite");
+  reloadGroup.className="reload-viewer-time-group";
+  reloadGroup.append("⌚ ",reloadTime);
+  reloadLabel.className="reload-button-label";
+  reloadLabel.textContent="RELOAD";
+  $("refresh").replaceChildren(reloadGroup,document.createTextNode(" "),reloadLabel);
+  window.setWaveReloadState=({time,title,alert,compact,recordToolbar,viewportWidth})=>{
+    reloadTime.textContent=time;
+    reloadTime.title=title;
+    reloadTime.setAttribute("aria-label",title);
+    $("refresh").classList.toggle("update-alert",alert);
+    document.documentElement.classList.toggle("viewer-compact",compact);
+    document.documentElement.classList.toggle("viewer-record-toolbar",recordToolbar);
+    document.documentElement.classList.toggle("viewer-narrow",viewportWidth<=380);
+    document.documentElement.classList.toggle("viewer-small",viewportWidth<=700);
+    document.documentElement.classList.toggle("viewer-wide",viewportWidth>=605);
+    document.documentElement.style.setProperty("--viewer-viewport",`${viewportWidth}px`);
+  };
   $("wave-auto-label").hidden=false;
   window.setWaveAutoUpdate=enabled=>{
     $("wave-auto").checked=enabled;
@@ -1165,7 +1249,6 @@ if (viewerLinked) {
     }
     draw();
   });
-  $("refresh").textContent="🔄 RELOAD";
   $("status").textContent="▶ WAVINGで図を表示します。";
   $("viewer-status").hidden=false;
   $("viewer-status").textContent="WAVINGで候補評価を開始します。";
