@@ -766,18 +766,6 @@ function ensureAreaSummaryStyles() {
       white-space: nowrap;
     }
 
-    #analysisLogBtn {
-      box-sizing: border-box;
-      width: calc((100% - 16px) / 3);
-      flex: 0 0 calc((100% - 16px) / 3);
-      height: 48px;
-      padding: 12px 6px;
-      font-size: 15px;
-      font-weight: bold;
-      border-radius: 6px;
-      white-space: nowrap;
-    }
-
     .matching-offset-select {
       background: #fff;
       color: #222;
@@ -856,14 +844,6 @@ function ensureAreaSummaryStyles() {
     #searchInput {
       box-sizing: border-box;
       height: 60px;
-    }
-
-    #logExportDate {
-      box-sizing: border-box;
-      height: 48px;
-      padding: 12px 8px !important;
-      font-size: 15px !important;
-      border-radius: 6px;
     }
 
     .area-summary-legend {

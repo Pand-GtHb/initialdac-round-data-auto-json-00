@@ -1,0 +1,26 @@
+.log-export-controls { position: relative; width: max-content; }
+.log-export-save {
+  display: flex; flex-direction: column; justify-content: center; align-items: flex-end;
+  box-sizing: border-box; width: max-content; height: 48px; padding: 3px 34px 3px 26px;
+  border: 1px solid #ccc; border-radius: 6px; background: #eee; color: #111;
+  font-family: sans-serif; font-size: 15px; font-weight: bold; line-height: 1.15; white-space: nowrap;
+}
+.log-export-save:not(:disabled):hover { background: #ddd; }
+.log-export-selected { font-size: 12px; font-weight: normal; font-variant-numeric: tabular-nums; }
+.log-export-date {
+  position: absolute; top: 4px; right: 3px; box-sizing: border-box; width: 28px; height: 40px;
+  padding: 0; border: 0; background: transparent; color: transparent; color-scheme: light; cursor: pointer;
+}
+.log-export-date::-webkit-datetime-edit { display: none; }
+.log-export-date::-webkit-calendar-picker-indicator {
+  position: absolute; inset: 0; width: auto; height: auto; margin: 0; cursor: pointer; background-position: center;
+}
+.log-export-clear {
+  position: absolute; left: 3px; bottom: 3px; padding: 2px 4px; border: 0;
+  background: transparent; color: #111; font-size: 14px; line-height: 1;
+}
+.log-export-clear[hidden], .log-export-usage[hidden] { display: none; }
+.log-export-usage {
+  display: block; width: fit-content; max-width: 100%; padding: 2px 4px; border-radius: 4px;
+  background: rgba(255,255,255,.92); color: #111; font-size: 12px; text-align: right; overflow-wrap: anywhere;
+}

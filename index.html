@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <title>DAC Data Viewer</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="log-export.css?cb=1">
 
 <!-- ★ スマホでのキャッシュ完全禁止（最重要） -->
 <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
@@ -438,6 +439,8 @@ td.center { text-align:center; }
     flex-wrap: wrap;
 }
 
+.log-export-footer { flex-direction: column; align-items: flex-start; gap: 4px; }
+
 .btn-sub {
     padding: 6px 10px;
     font-size: 12px;
@@ -648,7 +651,7 @@ html[data-wave-theme="light"] body.wave-active { background: #f2f7fa; color: #17
     <button id="searchClear" type="button" aria-label="検索文字をクリア">CLEAR</button>
 </div>
 
-<h2>DAC Data Viewer <small>VAU</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
+<h2>DAC Data Viewer <small>VAV</small> <span id="recordLinkStatus" class="record-link-status" role="status" aria-live="polite" hidden>▶▶▶ 対戦実績連携中</span></h2>
 <p id="backgroundError" role="alert" hidden></p>
 
 <div id="viewer-filter-panel">
@@ -757,14 +760,13 @@ html[data-wave-theme="light"] body.wave-active { background: #f2f7fa; color: #17
 </section>
 
 <!-- ★ サブ操作エリア（最下部に配置） -->
-<div class="sub-btn-group mt10" style="margin-top: 20px; border-top: 1px solid #ccc; padding-top: 10px;">
-  <input
-    type="date"
-    id="logExportDate"
-    title="Today"
-    style="padding: 4px; font-size: 12px;">
-  <button id="analysisLogBtn" class="btn-sub">📊 LOG保存</button>
-  <span id="copyStorageUsage" style="font-size: 12px;"></span>
+<div class="sub-btn-group log-export-footer mt10" style="margin-top: 20px; border-top: 1px solid #ccc; padding-top: 10px;">
+  <div class="log-export-controls">
+    <button id="analysisLogBtn" class="log-export-save" type="button"><span>📊 LOG保存</span><span id="logExportDateDisplay" class="log-export-selected"></span></button>
+    <input id="logExportDate" class="log-export-date" type="date" title="LOG保存日を選択" aria-label="LOG保存日">
+    <button id="logExportClear" class="log-export-clear" type="button" aria-label="LOG保存日を当日に戻す" hidden>×</button>
+  </div>
+  <span id="copyStorageUsage" class="log-export-usage"></span>
 </div>
 
 <script src="0100_utils.js?cb=20"></script>
@@ -772,10 +774,10 @@ html[data-wave-theme="light"] body.wave-active { background: #f2f7fa; color: #17
 <script src="0300_persistence.js?cb=30"></script>
 <script src="0400_data.js?cb=23"></script>
 <script src="0500_matching.js?cb=46"></script>
-<script src="0600_ui.js?cb=62"></script>
+<script src="0600_ui.js?cb=63"></script>
 <script src="0700_app.js?cb=88"></script>
 <script src="0800_main.js?cb=44"></script>
-<script src="0900_matching_wave.js?cb=54"></script>
+<script src="0900_matching_wave.js?cb=58"></script>
 <script src="record-poc/storage.js?v=118"></script>
 <script src="record-poc/backgrounds.js?v=3"></script>
 <script>

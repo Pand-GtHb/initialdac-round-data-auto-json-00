@@ -9,10 +9,13 @@
   const autoUpdateCheckbox = document.getElementById("autoUpdateCheckbox");
   const reloadButton = document.getElementById("reloadBtn");
   const logDate = document.getElementById("logExportDate");
+  const logDateDisplay = document.getElementById("logExportDateDisplay");
+  const logClear = document.getElementById("logExportClear");
   const logButton = document.getElementById("analysisLogBtn");
   const storageUsage = document.getElementById("copyStorageUsage");
   const intervalMs = 10000;
   let visible = false, intersecting = false, running = false, reloading = false, resizeObserver = null;
+  let lastLogDay = null;
   let evaluation = null, evaluatedInputs = null, lastEvaluation = 0, lastSearch = null;
   let appliedEvaluation = null, appliedRevision = null, targets = new Map(), serial = 0;
 
@@ -132,6 +135,7 @@
   }
 
   function tick() {
+    if (logDate && !logDate.value && app.buildDailyKey() !== lastLogDay) syncLogState();
     if (!running || reloading) return;
     try {
       if (!evaluation || Date.now() - lastEvaluation >= intervalMs || !sameInputs(evaluatedInputs, inputs())) {
@@ -181,7 +185,7 @@
     visible = mode === "wave";
     panel.hidden = !visible;
     document.body.classList.toggle("wave-active", visible);
-    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW012";
+    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW013";
     updateVisibility();
   };
   window.setMatchingWaveTheme = theme => {
@@ -236,8 +240,14 @@
   window.matchingWavePhaseInfo = () => app.getManualPhaseInfo();
 
   function syncLogState() {
+    lastLogDay = app.buildDailyKey();
+    const date = logDate?.value || "";
+    const displayDate = (date || lastLogDay.replace(/^(\d{4})(\d{2})(\d{2})$/, "$1-$2-$3"))
+      .replaceAll("-", "/");
+    if (logDateDisplay) logDateDisplay.textContent = displayDate;
+    if (logClear) logClear.hidden = !date;
     frame.contentWindow?.setWaveLogState?.({
-      date: logDate?.value || "",
+      date, displayDate,
       disabled: !logDate || !logButton || logButton.disabled,
       usage: storageUsage?.textContent || "localStorage使用量：取得失敗"
     });
@@ -258,9 +268,11 @@
   };
   logDate?.addEventListener("input", syncLogState);
   logDate?.addEventListener("change", syncLogState);
+  logClear?.addEventListener("click", () => window.matchingWaveSetLogDate(""));
   const logObserver = new MutationObserver(syncLogState);
   if (logButton) logObserver.observe(logButton, { attributes: true, attributeFilter: ["disabled"] });
   if (storageUsage) logObserver.observe(storageUsage, { childList: true, characterData: true, subtree: true });
+  syncLogState();
 
   function syncReloadState() {
     if (!reloadButton) return;
@@ -311,7 +323,7 @@
     intersecting = entries[0].isIntersecting;
     updateVisibility();
   }).observe(frame);
-  document.addEventListener("visibilitychange", updateVisibility);
+  document.addEventListener("visibilitychange", () => { updateVisibility(); syncLogState(); });
   document.addEventListener("change", event => {
     if (event.target !== logDate && !panel.contains(event.target) && running) {
       evaluatedInputs = null;

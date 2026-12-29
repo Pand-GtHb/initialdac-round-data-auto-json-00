@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MATCHING WAVE</title>
+<link rel="stylesheet" href="log-export.css?cb=1">
 <style>
   :root { color-scheme: light; font-family: "Yu Gothic", Meiryo, sans-serif; background: #f2f7fa; color: #173044; }
   :root[data-theme="dark"] { color-scheme: dark; background: #0a1322; color: #e7f2ff; }
@@ -117,17 +118,14 @@
   .legend-star { width: 18px; height: 18px; margin-right: 5px; vertical-align: -3px; }
   .muted { color: #466478; font-size: 13px; }
   .status { color: #174e6b; font-weight: bold; white-space: pre-line; }
-  .status-grid { display: grid; grid-template-columns: repeat(4,max-content); column-gap: .35em; white-space: nowrap; }
+  .status-grid { display: grid; grid-template-columns: repeat(3,max-content); column-gap: .35em; white-space: nowrap; }
   .status-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .status.error { color: #ac201d; }
-  .status-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 10px; }
-  .log-export { flex: 1 1 260px; min-width: 0; margin: 6px 0; }
+  .status-actions { display: grid; grid-template-columns: minmax(0,1fr) max-content; column-gap: 4px; }
+  .status-actions #status { grid-column: 1; grid-row: 1; align-self: end; margin: 6px 0 0; }
+  .log-export { grid-column: 2; grid-row: 1; justify-self: end; align-self: end; margin: 6px 0 0; }
   .log-export[hidden] { display: none; }
-  .log-export-controls { display: flex; gap: 6px; }
-  #wave-log-date { box-sizing: border-box; min-width: 0; height: 48px; padding: 4px 8px; border: 1px solid #ccc; border-radius: 6px; background: #fff; color: #222; color-scheme: light; font-family: inherit; font-size: 15px; }
-  #wave-log-save { flex: 1 1 auto; min-width: 0; height: 48px; padding: 6px; border: 1px solid #ccc; border-radius: 6px; background: #eee; color: #111; font-size: 15px; font-weight: bold; white-space: nowrap; }
-  #wave-log-save:not(:disabled):hover { background: #ddd; }
-  #wave-storage-usage { display: block; width: fit-content; max-width: 100%; margin-top: 4px; padding: 2px 4px; border-radius: 4px; background: rgba(255,255,255,.92); color: #111; font-size: 12px; overflow-wrap: anywhere; }
+  #wave-storage-usage { grid-column: 1 / -1; grid-row: 2; justify-self: end; margin: 0; }
   #wave-log-error { margin: 4px 0 0; color: #ac201d; font-size: 12px; }
   #phase-controls summary, #status, #reload-error, #auto-error {
     width: fit-content; max-width: 100%; padding: 6px 10px;
@@ -149,7 +147,7 @@
     .toolbar > button { min-width: 0; }
     :root:not(.viewer-linked) .toolbar #reload-control { grid-column: 1 / -1; }
     .toolbar button { padding: 6px 3px; font-size: clamp(10px,3vw,13px); }
-    .status-grid { font-size: clamp(8px,2.5vw,16px); }
+    .status-grid { font-size: clamp(12px,3vw,16px); }
     .selection-mode:not([hidden]) { display: contents; }
     .selection-mode button { min-width: 0; white-space: normal; line-height: 1.2; }
     .scoreboard { gap: 4px; }
@@ -165,6 +163,9 @@
   @media (max-width: 500px) {
     .phase-controls { grid-template-columns: 1fr; }
   }
+  @media (max-width: 350px) {
+    #status.status-grid { padding-left: 5px; padding-right: 5px; column-gap: .2em; }
+  }
   @media (max-width: 600px) {
     .scoreboard, .search-results { grid-template-columns: minmax(0,1fr); }
     .scoreboard > .score-card:not(.ghost) { grid-column: 1 !important; grid-row: auto !important; }
@@ -173,7 +174,7 @@
 </head>
 <body>
 <main>
-  <h1>MATCHING WAVE <small>MW012</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
+  <h1>MATCHING WAVE <small>MW013</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
   <dialog id="help-dialog" aria-labelledby="help-title">
     <h2 id="help-title">MATCHING WAVEのヘルプ</h2>
     <p id="source-note" class="muted">公開データの生成時刻を基準に過去120分以内の更新を使用します。WAVING中は60秒ごとに再取得し、Pauseで表示時刻と自動取得を停止します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。</p>
@@ -213,12 +214,13 @@
     <p id="status" class="status" role="status">公開データを取得しています…</p>
     <div id="wave-log-export" class="log-export" hidden>
       <div class="log-export-controls">
-        <input id="wave-log-date" type="date" title="Today" aria-label="LOG保存日">
-        <button id="wave-log-save" type="button" disabled>📊 LOG保存</button>
+        <button id="wave-log-save" class="log-export-save" type="button" disabled><span>📊 LOG保存</span><span id="wave-selected-date-value" class="log-export-selected"></span></button>
+        <input id="wave-log-date" class="log-export-date" type="date" title="LOG保存日を選択" aria-label="LOG保存日">
+        <button id="wave-clear-date" class="log-export-clear" type="button" aria-label="LOG保存日を当日に戻す" hidden>×</button>
       </div>
-      <span id="wave-storage-usage"></span>
       <p id="wave-log-error" role="alert" hidden></p>
     </div>
+    <span id="wave-storage-usage" class="log-export-usage" hidden></span>
   </div>
   <p id="reload-error" class="status error" role="alert" hidden></p>
   <p id="auto-error" class="status error" role="alert" hidden></p>
@@ -262,7 +264,6 @@ const canvas=$("chart"), ctx=canvas.getContext("2d");
 const viewerLinked=new URLSearchParams(location.search).get("source")==="viewer";
 if (viewerLinked) document.documentElement.classList.add("viewer-linked");
 const clockFormat=new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
-const dateFormat=new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",year:"2-digit",month:"2-digit",day:"2-digit",weekday:"short"});
 let state=null, running=!viewerLinked, current=Math.floor(Date.now()/1000), selected=null, hitboxes=[], timer=null, refreshTimer=null, controller=null;
 let viewerScores=null, selectionMode="predicted";
 let active=!viewerLinked;
@@ -1050,18 +1051,12 @@ async function refresh() {
 function showStatus() {
   if (!state) return;
   const age=Math.floor((current-state.generated)/60);
-  const generated=new Date(state.generated*1000), displayed=new Date(current*1000);
-  const formatDate=value=>{
-    const date=dateFormat.formatToParts(value).reduce((parts,part)=>(parts[part.type]=part.value,parts),{});
-    return `${date.year}年${date.month}月${date.day}日（${date.weekday}）`;
-  };
-  const displayDate=dateFormat.format(displayed)!==dateFormat.format(generated) ? formatDate(displayed) : "";
   const cells=[
-    "評価データ：", formatDate(generated), clockFormat.format(generated), `対象 ${state.records.length.toLocaleString("ja-JP")}件`,
-    "表示データ：", displayDate, clockFormat.format(displayed), `データとの差 ${age}分`
+    "対象＝", clockFormat.format(new Date(state.generated*1000)), `${state.records.length.toLocaleString("ja-JP")}件`,
+    "表示＝", clockFormat.format(new Date(current*1000)), `経過＝ ${age}分`
   ].map((value,index)=>{
     const cell=document.createElement("span");
-    if (index%4===2) cell.className="status-time";
+    if (index%3===1) cell.className="status-time";
     cell.textContent=value;
     return cell;
   });
@@ -1125,10 +1120,13 @@ $("refresh").addEventListener("click",async()=>{
 });
 if (viewerLinked) {
   window.waveRevision=0;
-  window.setWaveLogState=({date,disabled,usage})=>{
+  window.setWaveLogState=({date,displayDate,disabled,usage})=>{
     $("wave-log-export").hidden=false;
     $("wave-log-date").value=date;
+    $("wave-selected-date-value").textContent=displayDate;
+    $("wave-clear-date").hidden=!date;
     $("wave-log-save").disabled=disabled;
+    $("wave-storage-usage").hidden=false;
     $("wave-storage-usage").textContent=usage;
   };
   $("wave-log-date").addEventListener("input",event=>{
@@ -1139,6 +1137,10 @@ if (viewerLinked) {
       $("wave-log-error").textContent=`LOG保存日を変更できません：${error.message}`;
       $("wave-log-error").hidden=false;
     }
+  });
+  $("wave-clear-date").addEventListener("click",()=>{
+    $("wave-log-date").value="";
+    $("wave-log-date").dispatchEvent(new Event("input", { bubbles:true }));
   });
   $("wave-log-save").addEventListener("click",async()=>{
     try {

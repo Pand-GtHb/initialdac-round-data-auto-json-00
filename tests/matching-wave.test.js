@@ -28,7 +28,7 @@ function createBridge() {
     matchingContext: { mode: "preview", clickedAtMs: Date.now(), evaluationTimeMs: Date.now() }
   };
   let sent = null, sentContext = null, snapshot = null, tick, observe, reloadChanged, reloadState;
-  let starts = 0, theme = null, waveAuto = null, waveLog = null, now = Date.now();
+  let starts = 0, theme = null, waveAuto = null, waveLog = null, now = Date.now(), logDay = "20261228";
   const mutations = [];
   const graph = {
     waveRevision: 0,
@@ -53,6 +53,7 @@ function createBridge() {
     State: state, STATE: { MATCHING: "matching" },
     isCopiedPlayer: p => p.pink, getAreaDisplayName: area => area === "13" ? "東京都" : area,
     recordPopulation: () => [...state.all, ...state.recordCandidates],
+    buildDailyKey: () => logDay,
     parseDateJST: value => value ? new Date(value.replaceAll("/", "-") + "+09:00") : null,
     getCandidateTimingLog: () => ({ phaseAnchorAtMs: 1797818400000, cycleSec: 340, phaseAnchorType: "pink-last-match" }),
     calcYellowCycle: () => 352, calcPinkCycle: () => 340,
@@ -92,7 +93,7 @@ function createBridge() {
     sentContext: () => sentContext,
     starts: () => starts, theme: () => theme, waveAuto: () => waveAuto, advance: ms => { now += ms; },
     reloadChanged: () => reloadChanged(), reloadState: () => reloadState, reloadClasses,
-    logChanged: () => mutations[0](), waveLog: () => waveLog };
+    logChanged: () => mutations[0](), waveLog: () => waveLog, setLogDay: value => { logDay = value; } };
 }
 
 test("MW status shows generation and displayed times with formatted counts", () => {
@@ -104,24 +105,18 @@ test("MW status shows generation and displayed times with formatted counts", () 
   const document = { createElement: () => ({
     textContent: "", children: [], append(...children) { this.children.push(...children); }
   }) };
-  const generated = Date.parse("2026-12-25T09:16:03+09:00") / 1000;
+  const generated = Date.parse("2026-12-28T21:01:03+09:00") / 1000;
   const context = vm.createContext({
-    state: { generated, records: Array(23), total: 3442 }, current: generated + 16 * 60,
-    dateFormat: new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", year: "2-digit", month: "2-digit", day: "2-digit", weekday: "short" }),
+    state: { generated, records: Array(548), total: 3442 }, current: generated + 430,
     clockFormat: new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }),
     $, document
   });
   function $() { return status; }
   vm.runInContext(html.slice(start, end) + "\nshowStatus();", context);
-  assert.equal(status.children[0].textContent, "評価データ：");
-  assert.equal(status.children[1].textContent, "26年12月25日（金）");
-  assert.equal(status.children[2].textContent, "09:16:03");
-  assert.equal(status.children[3].textContent, "対象 23件");
-  assert.equal(status.children[4].textContent, "表示データ：");
-  assert.equal(status.children[5].textContent, "");
-  assert.equal(status.children[6].textContent, "09:32:03");
-  assert.equal(status.children[7].textContent, "データとの差 16分");
-  assert.equal(status.dataset.ageState, "red");
+  assert.deepEqual(status.children.map(child => child.textContent), [
+    "対象＝", "21:01:03", "548件", "表示＝", "21:08:13", "経過＝ 7分"
+  ]);
+  assert.equal(status.dataset.ageState, "green");
   for (const [seconds, color] of [[-1, "unknown"], [0, "green"], [539, "green"],
     [540, "yellow"], [779, "yellow"], [780, "red"]]) {
     context.current = generated + seconds;
@@ -130,7 +125,8 @@ test("MW status shows generation and displayed times with formatted counts", () 
   }
   context.current = generated + 24 * 3600;
   context.showStatus();
-  assert.equal(status.children[5].textContent, "26年12月26日（土）");
+  assert.equal(status.children[4].textContent, "21:01:03");
+  assert.equal(status.children.length, 6);
 });
 
 test("MW reload mirrors Viewer update time and alert state", () => {
@@ -162,6 +158,8 @@ test("MW log export shares Viewer date, button state, and storage usage", async 
   usage.textContent = "localStorage使用量：0.70 MiB";
   bridge.element("waveFrame").load();
   assert.equal(bridge.waveLog().date, "2026-12-27");
+  assert.equal(bridge.waveLog().displayDate, "2026/12/27");
+  assert.equal(bridge.element("logExportDateDisplay").textContent, "2026/12/27");
   assert.equal(bridge.waveLog().usage, usage.textContent);
 
   bridge.window.matchingWaveSetLogDate("2026-12-28");
@@ -182,6 +180,72 @@ test("MW log export shares Viewer date, button state, and storage usage", async 
   button.disabled = false;
   bridge.app.exportTodayViewerLogsAsJSON = async () => false;
   await assert.rejects(bridge.window.matchingWaveExportLog(""), /Viewerのログ/);
+});
+
+test("Viewer and MW display the effective default LOG day and follow the 4am boundary", () => {
+  const persistence = require("../0300_persistence.js");
+  assert.equal(persistence.buildDailyKey(new Date(2026, 11, 29, 3, 59)), "20261228");
+  assert.equal(persistence.buildDailyKey(new Date(2026, 11, 29, 4, 0)), "20261229");
+  const bridge = createBridge();
+  const display = bridge.element("logExportDateDisplay");
+  const clear = bridge.element("logExportClear");
+  assert.equal(display.textContent, "2026/12/28");
+  assert.equal(bridge.waveLog().displayDate, "2026/12/28");
+  assert.equal(clear.hidden, true);
+  bridge.setLogDay("20261229");
+  bridge.tick();
+  assert.equal(display.textContent, "2026/12/29");
+  assert.equal(bridge.waveLog().displayDate, "2026/12/29");
+  bridge.window.matchingWaveSetLogDate("2026-12-27");
+  bridge.setLogDay("20261230");
+  bridge.tick();
+  assert.equal(display.textContent, "2026/12/27");
+  assert.equal(clear.hidden, false);
+  clear.click();
+  assert.equal(display.textContent, "2026/12/30");
+  assert.equal(bridge.waveLog().date, "");
+  assert.equal(bridge.waveLog().displayDate, "2026/12/30");
+});
+
+test("MW shows the selected LOG date and can clear it without saving", async () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const start = html.indexOf("  window.waveRevision=0;");
+  const end = html.indexOf("  const reloadTime=", start);
+  assert.ok(start >= 0 && end > start);
+  const elements = {};
+  function $(id) {
+    return elements[id] ||= {
+      value: "", hidden: false, textContent: "",
+      addEventListener(type, fn) { this[type] = fn; },
+      dispatchEvent(event) { this[event.type]?.({ target: this }); }
+    };
+  }
+  const parent = {
+    matchingWaveSetLogDate(date) {
+      window.setWaveLogState({ date, displayDate: (date || "2026-12-28").replaceAll("-", "/"), disabled: false, usage: "usage" });
+    },
+    async matchingWaveExportLog(date) { this.savedDate = date; }
+  };
+  const window = { parent };
+  const context = vm.createContext({
+    window, $, viewerLinked: true,
+    Event: class { constructor(type) { this.type = type; } }
+  });
+  vm.runInContext(html.slice(start, end), context);
+  window.setWaveLogState({ date: "2026-12-28", displayDate: "2026/12/28", disabled: false, usage: "usage" });
+  assert.equal($("wave-selected-date-value").textContent, "2026/12/28");
+  assert.equal($("wave-clear-date").hidden, false);
+  $("wave-log-date").value = "2026-12-29";
+  $("wave-log-date").dispatchEvent({ type: "input" });
+  assert.equal($("wave-selected-date-value").textContent, "2026/12/29");
+  await $("wave-log-save").click();
+  assert.equal(parent.savedDate, "2026-12-29");
+  $("wave-clear-date").click();
+  assert.equal($("wave-log-date").value, "");
+  assert.equal($("wave-selected-date-value").textContent, "2026/12/28");
+  assert.equal($("wave-clear-date").hidden, true);
+  await $("wave-log-save").click();
+  assert.equal(parent.savedDate, "");
 });
 
 test("LOG日付の変更・保存はMWの評価を無効化しない", async () => {
