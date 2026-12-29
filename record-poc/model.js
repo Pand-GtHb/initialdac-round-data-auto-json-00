@@ -438,10 +438,13 @@
   function viewerDayKey(at) {
     return new Date(at + (9 - 4) * 60 * 60 * 1000).toISOString().slice(0, 10);
   }
-  function viewerSnapshot(records, values, aliases = {}, now = Date.now()) {
+  function viewerSnapshotDetails(records, values, aliases = {}, now = Date.now()) {
     if (!Number.isFinite(now)) throw new Error("Viewer連携の日時が不正です。");
     const day = viewerDayKey(now);
+    const offset = 5 * 60 * 60 * 1000;
+    let validUntil = (Math.floor((now + offset) / 86400000) + 1) * 86400000 - offset;
     const matches = [];
+    const areaMatches = [];
     const timed = [];
     const yellow = [];
     for (const record of records) {
@@ -449,13 +452,17 @@
       const name = v.opponent.trim();
       const placeholder = record.id.startsWith("excel-datano:") &&
         name === `相手不明 (Data_No. ${record.id.slice("excel-datano:".length)})`;
-      if (!name || placeholder || !v.date) continue;
+      if (!v.date || ((!name || placeholder) && !v.battleArea.trim())) continue;
       const date = normalizeCsvDate(v.date, "対戦");
-      const at = hasCurrentOpponentTime(record, aliases) && record.opponentConfirmedAt.slice(0, 10) === date
-        ? Date.parse(record.opponentConfirmedAt) : Date.parse(`${date}T00:00:00+09:00`);
-      if (!Number.isFinite(at)) throw new Error("Viewer連携の対戦日時が不正です。");
       const exactTime = hasCurrentOpponentTime(record, aliases) &&
         record.opponentConfirmedAt.slice(0, 10) === date;
+      const at = exactTime ? Date.parse(record.opponentConfirmedAt) : Date.parse(`${date}T00:00:00+09:00`);
+      if (!Number.isFinite(at)) throw new Error("Viewer連携の対戦日時が不正です。");
+      if (at > now) validUntil = Math.min(validUntil, at);
+      if (v.battleArea.trim() && at <= now && viewerDayKey(at) === day) {
+        areaMatches.push({ area: v.battleArea, at });
+      }
+      if (!name || placeholder) continue;
       if (exactTime && at <= now && v.homeShop.trim()) {
         const identity = JSON.stringify(opponentIdentity(v, aliases));
         timed.push({ identity, at });
@@ -502,12 +509,17 @@
       }
     }
     pink.sort((a, b) => a.at - b.at || a.anchor - b.anchor);
-    return {
+    const payload = {
       day,
       myRankKey: values.myRank === "ルビー" ? viewerRankKey(values.myRank, values.myStars) : null,
       matches,
+      areaMatches,
       phaseLearning: { yellow: uniqueYellow, pink: pink.slice(-50) }
     };
+    return { payload, validUntil };
+  }
+  function viewerSnapshot(records, values, aliases = {}, now = Date.now()) {
+    return viewerSnapshotDetails(records, values, aliases, now).payload;
   }
   function normalizeName(value) {
     return value.normalize("NFKC").replace(/[!-~]/g, c => String.fromCharCode(c.charCodeAt(0) + 0xfee0))
@@ -1255,7 +1267,7 @@
     if (/^\s*'(?=[=+\-@])/.test(value)) return value.replace(/^(\s*)'/, "$1");
     return value;
   }
-  const api = { fields, defaultSettings, prefectures, normalizeSearchText, recordSearchMatches, recordHistoryPage, opponentNameFilter, searchHighlightParts, formatWinRate, opponentWinRates, savedOpponentStats, excelHistoryStats, missingExcelBaselines, winRateColor, courseChoiceStats, formatCourseChoiceRate, formatCourseResult, playerSuggestions, applyPlayerCandidate, applyUnknownPlayer, syncDefaultOpponentRank, rankStarsError, adjustRankStars, teamSuggestions, newDraft, hasMatchDraft, withCourse, summarizeMatches, summarizePivot, summarizeTeams, sortCardNames, startOpponentTime, captureOpponentTime, hasCurrentOpponentTime, matchDateTime, undoDraftApplication, attachPhaseEvidence, viewerRankKey, viewerSnapshot, normalizeName, shopKey, parsePaste, applyPaste, applyPasteWithHistory, mergeTemporaryCounters, nextTemporaryNo,
+  const api = { fields, defaultSettings, prefectures, normalizeSearchText, recordSearchMatches, recordHistoryPage, opponentNameFilter, searchHighlightParts, formatWinRate, opponentWinRates, savedOpponentStats, excelHistoryStats, missingExcelBaselines, winRateColor, courseChoiceStats, formatCourseChoiceRate, formatCourseResult, playerSuggestions, applyPlayerCandidate, applyUnknownPlayer, syncDefaultOpponentRank, rankStarsError, adjustRankStars, teamSuggestions, newDraft, hasMatchDraft, withCourse, summarizeMatches, summarizePivot, summarizeTeams, sortCardNames, startOpponentTime, captureOpponentTime, hasCurrentOpponentTime, matchDateTime, undoDraftApplication, attachPhaseEvidence, viewerRankKey, viewerSnapshot, viewerSnapshotDetails, normalizeName, shopKey, parsePaste, applyPaste, applyPasteWithHistory, mergeTemporaryCounters, nextTemporaryNo,
     validateSettings, validateDraft, validateRecord, validateBackup, withoutCardNumbers, findHistory, previousCourseMatch, previousOutcome, upsert, editAppRecord, mergeHistory, replaceHistory, toCsv, toImportCsv, toExcelCsv, toCardSlotsCsv, mergeImportCsv };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RecordModel = api;

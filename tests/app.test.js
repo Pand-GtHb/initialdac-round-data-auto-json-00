@@ -84,7 +84,7 @@ test('record integration derives Pink, area history and missing candidates from 
   assert.deepEqual(result.targets[key].history, [first, latest]);
   assert.equal(result.targets[key].lastCopiedAt, latest);
   assert.equal(result.targets[key].battleArea, '12');
-  assert.deepEqual(result.areaHistory.map(item => item.area), ['12', '24', '12']);
+  assert.deepEqual(result.areaHistory.map(item => item.area), ['12', '24', '12', '24']);
   assert.equal(result.candidates.length, 2);
   const recorded = result.candidates.find(player => player.name === '非公開相手');
   assert.equal(recorded.pridePoint, '510');
@@ -215,6 +215,12 @@ test('recorded battle areas are used in live scoring instead of affiliation area
       { name: '公開相手', shopname: '所属店', area: '12',
         onlineBattleRankId: ViewerDomain.RUBY_ID, starCnt: 7, updateDate: new Date(at).toISOString() },
       { name: '未対戦', shopname: '別店', area: '12',
+        onlineBattleRankId: ViewerDomain.RUBY_ID, starCnt: 7, updateDate: new Date(at).toISOString() },
+      { name: '所属大阪', shopname: '別店', area: '24',
+        onlineBattleRankId: ViewerDomain.RUBY_ID, starCnt: 7, updateDate: new Date(at).toISOString() },
+      { name: '対戦場所不明', shopname: '別店', area: '24',
+        onlineBattleRankId: ViewerDomain.RUBY_ID, starCnt: 7, updateDate: new Date(at).toISOString() },
+      { name: '所属ゼロ', shopname: '別店', area: 0,
         onlineBattleRankId: ViewerDomain.RUBY_ID, starCnt: 7, updateDate: new Date(at).toISOString() }
     ];
     State.all = players;
@@ -224,17 +230,21 @@ test('recorded battle areas are used in live scoring instead of affiliation area
     ViewerApp.setRecordIntegration({
       day: date, myRankKey: 'R7',
       matches: [{ name: '公開相手', shop: '所属店', area: '大阪府', at, rankKey: 'R7', pridePoint: '' },
-        { name: '記録相手', shop: '記録店', area: '大阪府', at, rankKey: 'R7', pridePoint: '' }]
+        { name: '記録相手', shop: '記録店', area: '大阪府', at, rankKey: 'R7', pridePoint: '' },
+        { name: '対戦場所不明', shop: '別店', area: '', at, rankKey: 'R7', pridePoint: '' }]
     }, now);
-    State.filtered = [players[1], ...State.recordCandidates];
+    State.filtered = [players[1], players[2], players[4], ...State.recordCandidates];
     ViewerApp.buildMatchingCandidates({ evaluationTimeMs: now, clickedAtMs: now });
     const known = State.matchingScoredAll.find(p => p.name === '公開相手');
     const missing = State.matchingScoredAll.find(p => p.name === '未対戦');
+    const home = State.matchingScoredAll.find(p => p.name === '所属大阪');
+    const fallback = State.matchingScoredAll.find(p => p.name === '対戦場所不明');
+    const zero = State.matchingScoredAll.find(p => p.name === '所属ゼロ');
     const recordOnly = State.matchingScoredAll.find(p => p.name === '記録相手');
     assert.equal(known.area, '24');
     assert.equal(known.__battleArea, '24');
     assert.equal(missing.__battleArea, '');
-    assert.equal(known.__detail.areaTotalCount, 2);
+    assert.equal(known.__detail.areaTotalCount, 3);
     assert.ok(recordOnly.__detail.areaBoost > 1);
     const comparisons = ViewerApp.buildAnalysisDiagnostics().comparisons;
     const baseline = comparisons.find(c => c.id === 'battle-area-weight-0.00');
@@ -242,7 +252,25 @@ test('recorded battle areas are used in live scoring instead of affiliation area
     const row = (result, name) => result.candidates.find(p => p.name === name);
     assert.ok(row(weighted, '公開相手').slotScore > row(baseline, '公開相手').slotScore);
     assert.equal(row(weighted, '未対戦').slotScore, row(baseline, '未対戦').slotScore);
-    assert.equal(known.__detail.recentAreaAppliedBoost, 1);
+    assert.equal(known.__detail.battleHistoryAreaSource, 'battle');
+    assert.equal(known.__detail.battleHistoryArea, '24');
+    assert.equal(home.__detail.battleHistoryAreaSource, 'home');
+    assert.equal(home.__detail.battleHistoryArea, '24');
+    assert.ok(known.__detail.battleHistoryBoost > 1);
+    assert.equal(home.__detail.battleHistoryBoost, known.__detail.battleHistoryBoost);
+    assert.equal(fallback.__detail.battleHistoryAreaSource, 'home');
+    assert.equal(fallback.__detail.battleHistoryArea, '24');
+    assert.equal(fallback.__detail.battleHistoryBoost, known.__detail.battleHistoryBoost);
+    assert.equal(zero.__detail.battleHistoryArea, '0');
+    assert.equal(zero.__detail.battleHistoryAreaSource, 'home');
+    assert.equal(missing.__detail.battleHistoryBoost, 1);
+    const rowData = ViewerApp.buildAllCandidateRow(home);
+    const loggedRow = Object.fromEntries(ViewerApp.ALL_CANDIDATES_COLUMNS.map((key, index) => [key, rowData[index]]));
+    assert.equal(loggedRow.battleHistoryAreaSource, 'home');
+    assert.equal(loggedRow.battleHistoryMatchCount, 2);
+    assert.equal(loggedRow.battleHistorySampleCount, 2);
+    assert.equal(loggedRow.battleHistoryBoost, home.__detail.battleHistoryBoost);
+    assert.equal(ViewerApp.buildScoreBreakdownLog(known.__detail).battleHistoryAreaSource, 'battle');
   } finally {
     Object.assign(State, previous);
     document.querySelectorAll = previousQuery;
@@ -255,11 +283,66 @@ test('record integration rejects identity-key collisions instead of guessing a p
   const snapshot = { day: '2026-12-06', matches: [match('A@@B', 'C'), match('A', 'B@@C')] };
   const result = ViewerApp.buildRecordIntegration(snapshot, [], { 12: '東京都' }, at);
   assert.deepEqual(result.targets, {});
-  assert.deepEqual(result.areaHistory, []);
+  assert.deepEqual(result.areaHistory, [{ t: at, area: '12' }, { t: at, area: '12' }]);
   assert.deepEqual(result.candidates, []);
   const one = ViewerApp.buildRecordIntegration({ ...snapshot, matches: [snapshot.matches[0]] },
     [{ name: 'A', shopname: 'B@@C' }], { 12: '東京都' }, at);
   assert.deepEqual(one.targets, {});
+  assert.deepEqual(one.areaHistory, [{ t: at, area: '12' }]);
+});
+
+test('Recorder area samples reach scoring without identifying or double counting opponents', () => {
+  const Model = require('../record-poc/model.js');
+  const now = Date.parse('2026-12-07T02:00:00+09:00');
+  const saved = (name, area, time, id) => {
+    const item = Model.newDraft();
+    Object.assign(item.values, { opponent: name, homeShop: '所属店', battleArea: area, date: '2026-12-07',
+      opponentRank: 'ルビー', opponentStars: '★★★★' });
+    if (time) item.opponentConfirmedAt = `2026-12-07T${time}+09:00`;
+    if (id) item.id = id;
+    return item;
+  };
+  const snapshot = Model.viewerSnapshot([
+    saved('', '東京都', '00:10:00'),
+    saved('相手不明 (Data_No. 818)', '東京都', null, 'excel-datano:818'),
+    saved('相手', '東京都', '01:00:00'),
+    saved('相手', '大阪府', '01:01:00'),
+    saved('', '未登録', '01:10:00'),
+    saved('', '重複エリア', '01:20:00')
+  ], { myRank: '', myStars: '' }, {}, now);
+  const result = ViewerApp.buildRecordIntegration(snapshot, [],
+    { 12: '東京都', 24: '大阪府', 25: '重複エリア', 26: '重複エリア' }, now);
+  assert.deepEqual(result.areaHistory.map(item => item.area), ['12', '12', '12', '24']);
+  assert.equal(Object.keys(result.targets).length, 1);
+  assert.equal(result.candidates.length, 1);
+  assert.deepEqual(snapshot.phaseLearning, { yellow: [], pink: [] });
+  const candidate = { __historyArea: '12', __historyAreaSource: 'home', __score: 1, __slotScore: 1,
+    __detail: { slotScore: 1, recentAreaAppliedBoost: 1 } };
+  const scoringConfig = ViewerMatching.resolveScoringConfig({
+    meta: { schemaVersion: 1, version: 'test' },
+    candidateSelection: { areaBoost: { battleHistory: { enabled: true, weight: 0.1, smoothingCount: 2 } } }
+  });
+  ViewerMatching.applyCandidateBattleHistoryBoost([candidate], {
+    scoringConfig, copyAreaHistory: result.areaHistory, evaluationTimeMs: now
+  });
+  assert.equal(candidate.__detail.battleHistorySampleCount, 4);
+  assert.equal(candidate.__detail.battleHistoryMatchCount, 3);
+  assert.ok(Math.abs(candidate.__slotScore - 1.05) < 1e-12);
+});
+
+test('record integration rejects malformed area samples instead of falling back to matches', () => {
+  const at = Date.parse('2026-12-07T01:00:00+09:00');
+  const snapshot = { day: '2026-12-06', matches: [
+    { name: '相手', shop: '店', at, area: '東京都', rankKey: 'R4', pridePoint: '' }
+  ] };
+  for (const areaMatches of [null, [{}], [{ area: '東京都', at: at + 1 }],
+    [{ area: '東京都', at: Date.parse('2026-12-06T03:59:59+09:00') }]]) {
+    assert.throws(() => ViewerApp.buildRecordIntegration({ ...snapshot, areaMatches }, [],
+      { 12: '東京都' }, at), /対戦エリア実績が不正/);
+  }
+  const empty = ViewerApp.buildRecordIntegration({ ...snapshot, areaMatches: [] }, [], { 12: '東京都' }, at);
+  assert.deepEqual(empty.areaHistory, []);
+  assert.equal(Object.keys(empty.targets).length, 1);
 });
 
 test('record integration replaces prior Pink and area state on every snapshot', () => {
@@ -416,7 +499,9 @@ function createLoadedDataApp({ realData = false, areaPhaseCalls = null, renders 
       return calculate(...args);
     };
   }
-  context.ViewerPersistence.logEvent = (type, record) => records.push({ e: type, ...record });
+  let logContext = () => ({});
+  context.ViewerPersistence.setLogContextProvider = provider => { logContext = provider; };
+  context.ViewerPersistence.logEvent = (type, record) => records.push({ e: type, ...logContext(), ...record });
   if (pruneCandidates) context.ViewerPersistence.pruneCandidateEventsStore = pruneCandidates;
   if (!realData) {
     context.ViewerData.fetchLatestUpdateJson = (...args) => context.latestUpdateRequest(...args);
@@ -1217,6 +1302,12 @@ test('MW candidate and memo sends save both lists and the full applied evaluatio
   assert.deepEqual(sends.map(send => send.displayMode), ['predicted', 'byScore']);
   for (const candidate of candidates) {
     assert.equal(candidate.evaluationTimeMs, evaluatedAt);
+    assert.equal(candidate.predictionLogic.name, 'RAMP');
+    assert.equal(candidate.predictionLogic.version, '1.1');
+    assert.equal(candidate.cmpComparison.name, 'CMP');
+    assert.deepEqual(candidate.cmpComparison, evaluation.matchingCmpComparison);
+    assert.ok(candidate.allCandidatesColumns.includes('rampPoint'));
+    assert.ok(candidate.allCandidatesColumns.includes('rampPointStatus'));
     assert.equal(candidate.integratedDataGeneratedAt, generatedAt);
     assert.equal(candidate.yellowCycle, expectedPhase.yellow.applied);
     assert.equal(candidate.pinkCycle, expectedPhase.pink.applied);
@@ -1241,6 +1332,42 @@ test('MW candidate and memo sends save both lists and the full applied evaluatio
     assert.deepEqual(Array.from(candidate.scoreTop10, p => p.name),
       Array.from(evaluation.matchingScoredAll)
         .filter(p => p.__score > 0).sort((a, b) => b.__score - a.__score).slice(0, 10).map(p => p.name));
+  }
+});
+
+test('RAMP changes live selection while CMP comparison preserves the unboosted result', () => {
+  const { State } = ViewerApp;
+  const previous = { ...State };
+  const originalQSA = document.querySelectorAll;
+  try {
+    document.querySelectorAll = selector =>
+      selector.includes('.ruby-filter:checked') ? [{ value: '7' }] : [];
+    State.scoringConfig = ViewerMatching.resolveScoringConfig(
+      JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'scoring_config.json'), 'utf8')));
+    State.myRankKey = 'R7';
+    State.phaseAdjust = { yellow: 0, pink: 0 };
+    State.pinkTargets = {};
+    State.copyAreaHistory = [];
+    State.filtered = Array.from({ length: 11 }, (_, i) => ({
+      name: `RP_${i}`, shopname: 'S', area: '1', point: i,
+      onlineBattleRankId: ViewerDomain.RUBY_ID, starCnt: 7,
+      updateDate: '2026/10/19 09:50:00'
+    }));
+    State.all = State.filtered;
+    const now = Date.parse('2026-10-19T10:00:00+09:00');
+    const result = ViewerApp.buildMatchingCandidates({
+      mode: 'preview', resultState: {}, evaluationTimeMs: now, clickedAtMs: now
+    });
+    const live = result.matchingList.map(p => p.name);
+    const cmp = result.matchingCmpComparison.selection.map(p => p.name);
+    assert.equal(live.length, 10);
+    assert.equal(cmp.length, 10);
+    assert.ok(live.includes('RP_10'));
+    assert.ok(!cmp.includes('RP_10'));
+    assert.ok(cmp.includes('RP_0'));
+  } finally {
+    Object.assign(State, previous);
+    document.querySelectorAll = originalQSA;
   }
 });
 
@@ -1374,6 +1501,38 @@ test('card changes return the embedded Viewer to rank without generating candida
   assert.equal(app.State.myRankKey, 'R7');
   assert.equal(records.filter(record => record.e === 'candidate').length, before);
   assert.deepEqual(errors, []);
+});
+
+test('analysis events record actual component versions and preserve unknown legacy versions', () => {
+  const { app, context, records } = createLoadedDataApp();
+  const listeners = {};
+  const parent = { postMessage() {} };
+  context.window = { parent, getMatchingWaveVersion: () => 'MW013-e',
+    addEventListener: (type, callback) => { listeners[type] = callback; } };
+  context.document.getElementById = id => id === 'viewerVersion' ? { textContent: 'VAV-g' } : null;
+  app.setupRecordBridge();
+  const day = ViewerPersistence.buildDailyKey(new Date(), 540);
+  const payload = { day: `${day.slice(0, 4)}-${day.slice(4, 6)}-${day.slice(6)}`,
+    myRankKey: 'R6', matches: [] };
+  const receive = data => listeners.message({ origin: 'https://pand-gthb.github.io', source: parent,
+    data: { channel: 'dac-record-viewer-v1', ...data } });
+  receive({ type: 'snapshot', id: '1', payload, recorderVersion: 'V013-b' });
+  app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
+  const first = records.filter(record => record.e === 'candidate').at(-1);
+  assert.deepEqual(JSON.parse(JSON.stringify(first.componentVersions)),
+    { viewer: 'VAV-g', matchingWave: 'MW013-e', recorder: 'V013-b' });
+  assert.deepEqual(JSON.parse(JSON.stringify(first.predictionLogic)), { name: 'RAMP', version: '1.1' });
+  receive({ type: 'snapshot', id: '2', payload });
+  app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
+  const legacy = records.filter(record => record.e === 'candidate').at(-1);
+  assert.equal(legacy.componentVersions.recorder, null);
+  assert.equal(first.componentVersions.recorder, 'V013-b');
+  context.window.getMatchingWaveVersion = () => null;
+  receive({ type: 'clear' });
+  app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
+  const disconnected = records.filter(record => record.e === 'candidate').at(-1);
+  assert.equal(disconnected.componentVersions.recorder, null);
+  assert.equal(disconnected.componentVersions.matchingWave, null);
 });
 
 test('Copy does not record copy history, a match, or a Pink target', async () => {
@@ -2251,7 +2410,7 @@ test('saved shadow diagnostics and timing logs do not change production candidat
     const now = Date.parse('2026-10-19T10:00:00+09:00');
     const players = Array.from({ length: 16 }, (_, i) => ({
       name: `SHADOW_${i}`, shopname: 'S', area: i < 4 ? '1' : '2',
-      onlineBattleRankId: ViewerDomain.RUBY_ID, starCnt: 7,
+      onlineBattleRankId: ViewerDomain.RUBY_ID, starCnt: 7, point: i * 100,
       updateDate: `2026/10/19 09:${50 + i % 8}:00`
     }));
     State.filtered = players;
@@ -2308,7 +2467,15 @@ test('saved shadow diagnostics and timing logs do not change production candidat
     assert.equal(record.scoringConfigSnapshot.effective.candidateSelection.areaBoost.recentMatch.weight, 0);
     assert.equal(Object.hasOwn(record, 'softmaxBacktest'), false);
     assert.equal(record.analysisDiagnostics.storageCoverage.complete, true);
-    assert.equal(record.logSchemaVersion, 'slot_area_v28_send_snapshot');
+    assert.equal(record.logSchemaVersion, 'slot_area_v31_versions');
+    assert.deepEqual(record.predictionLogic, { name: 'RAMP', version: '1.1' });
+    const notes = record.scoringConfigSnapshot.effective.meta.parameterNotes;
+    assert.ok(notes.predictionLogic.startsWith(`${record.predictionLogic.name} v${record.predictionLogic.version}。`));
+    assert.ok(notes.candidateTimingLogs.includes('pink-last-match'));
+    assert.ok(!notes.candidateTimingLogs.includes('pink-last-copy'));
+    assert.equal(record.cmpComparison.name, 'CMP');
+    assert.equal(record.cmpComparison.version, '1.0');
+    assert.equal(record.cmpComparison.selection.length, 10);
     assert.equal(record.scoringConfigSnapshot.effective.candidateSelection.areaBoost.dayRelativeEnabled, false);
     assert.equal(record.analysisDiagnostics.resurfacing.diagnosticOnly, true);
     assert.deepEqual(record.analysisDiagnostics.resurfacing, diagnostics.resurfacing);
@@ -2323,9 +2490,11 @@ test('saved shadow diagnostics and timing logs do not change production candidat
       assert.equal(row[record.allCandidatesColumns.indexOf('phaseAnchorType')], 'last-update');
       assert.equal(typeof row[record.allCandidatesColumns.indexOf('lastUpdateAgeSec')], 'number');
       const decoded = Object.fromEntries(record.allCandidatesColumns.map((key, i) => [key, row[i]]));
+      assert.equal(decoded.rampPointPopulation, 15);
+      assert.equal(typeof decoded.rampPoint, 'number');
       assert.ok(Math.abs(decoded.slotScore -
         decoded.effectivePhaseScore * decoded.areaBoost * decoded.prideBandPriorWeight *
-        decoded.recentAreaCounterfactualBoostWindow) < 1e-12);
+        decoded.recentAreaCounterfactualBoostWindow * decoded.rampBoost) < 1e-12);
     }
     assert.equal(record.candidates[0].scoreBreakdown.phaseAnchorType, 'last-update');
     const names = State.matchingList.map(p => p.name);
@@ -2623,6 +2792,10 @@ test('exportTodayViewerLogsAsJSON uses active LogDB and exports candidateEvents'
   assert.equal(parsed.scoringConfigSnapshot.effective.candidateSelection.slots.normal, 8);
   assert.equal(parsed.scriptVersion, ViewerApp.ANALYSIS_SCRIPT_VERSION);
   assert.equal(parsed.matchingScriptVersion, ViewerMatching.MATCHING_SCRIPT_VERSION);
+  assert.deepEqual(parsed.predictionLogic, { name: 'RAMP', version: '1.1' });
+  assert.ok('viewer' in parsed.componentVersions);
+  assert.ok('matchingWave' in parsed.componentVersions);
+  assert.ok('recorder' in parsed.componentVersions);
 
   // Restore mocks
   globalThis.document.createElement = origCreateElement;
@@ -2769,6 +2942,7 @@ test('standalone unmatched text can be copied without creating copy history', ()
     ViewerUtils, ViewerDomain, ViewerMatching, ViewerData,
     ViewerPersistence: {
       ...ViewerPersistence,
+      setLogContextProvider() {},
       saveCopyRecordToStorage() {
         writes++;
       },
@@ -3098,9 +3272,9 @@ test('candidate logs preserve numeric Phase, AREA, matchup and selection feature
   assert.equal(decoded.phaseCycleCount, source.__detail.cycleCount);
   assert.equal(decoded.areaBucketTrust, source.__detail.areaBucketTrust);
 });
-test('Startup record carries versions and checksums without per-event bloat', async () => {
+test('Startup record carries versions and checksums', async () => {
   const record = await ViewerApp.buildStartupRecord();
-  assert.equal(record.logSchemaVersion, 'slot_area_v28_send_snapshot');
+  assert.equal(record.logSchemaVersion, 'slot_area_v31_versions');
   assert.ok(record.scriptVersion);
   assert.ok(record.matchingScriptVersion);
   assert.ok('configChecksum' in record);

@@ -73,7 +73,9 @@
   .score-card-stars > span:first-child { grid-area: 1 / 1; justify-self: start; }
   .score-card-stars > span:nth-child(2) { grid-area: 2 / 1; justify-self: center; }
   .score-card-pride-text { position: absolute; left: 0; top: 50%; transform: translateY(-50%); font-size: 1.4em; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .score-card-name { grid-column: 2 / -1; grid-row: 2; min-width: 0; font-size: 26px; white-space: nowrap; overflow: hidden; }
+  .score-card-name-row { grid-column: 2 / -1; grid-row: 2; display: flex; align-items: baseline; gap: .5em; min-width: 0; }
+  .score-card-name { flex: 1 1 0; min-width: 0; font-size: 26px; white-space: nowrap; overflow: hidden; }
+  .score-card-rp { flex: 0 1 auto; box-sizing: border-box; max-width: 55%; min-width: 0; margin-left: auto; padding: 1px 3px; border-radius: 3px; background: #25364a; color: #fff; overflow: hidden; white-space: nowrap; text-align: right; font-size: clamp(14px,3.8vw,22px); font-variant-numeric: tabular-nums; }
   .score-card-area, .score-card-shop { font-size: 15px; }
   .score-card-area { grid-column: 2; grid-row: 3; min-width: 0; overflow: hidden; white-space: nowrap; }
   .score-card-shop { grid-column: 3; grid-row: 3; min-width: 0; margin-left: .5em; overflow: hidden; }
@@ -125,7 +127,6 @@
   .status-actions #status { grid-column: 1; grid-row: 1; align-self: end; margin: 6px 0 0; }
   .log-export { grid-column: 2; grid-row: 1; justify-self: end; align-self: end; margin: 6px 0 0; }
   .log-export[hidden] { display: none; }
-  #wave-storage-usage { grid-column: 1 / -1; grid-row: 2; justify-self: end; margin: 0; }
   #wave-log-error { margin: 4px 0 0; color: #ac201d; font-size: 12px; }
   #phase-controls summary, #status, #reload-error, #auto-error {
     width: fit-content; max-width: 100%; padding: 6px 10px;
@@ -174,7 +175,7 @@
 </head>
 <body>
 <main>
-  <h1>MATCHING WAVE <small>MW013</small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
+  <h1>MATCHING WAVE <small id="waveVersion">MW014</small> <small id="prediction-logic" hidden></small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
   <dialog id="help-dialog" aria-labelledby="help-title">
     <h2 id="help-title">MATCHING WAVEのヘルプ</h2>
     <p id="source-note" class="muted">公開データの生成時刻を基準に過去120分以内の更新を使用します。WAVING中は60秒ごとに再取得し、Pauseで表示時刻と自動取得を停止します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。</p>
@@ -220,7 +221,6 @@
       </div>
       <p id="wave-log-error" role="alert" hidden></p>
     </div>
-    <span id="wave-storage-usage" class="log-export-usage" hidden></span>
   </div>
   <p id="reload-error" class="status error" role="alert" hidden></p>
   <p id="auto-error" class="status error" role="alert" hidden></p>
@@ -432,14 +432,20 @@ function getSearchHighlights(scoreMarkers) {
 }
 function fitScoreNames(board) {
   ctx.save();
-  for (const name of board.querySelectorAll(".score-card-name, .score-card-area")) {
-    name.style.fontSize="";
-    const width=name.getBoundingClientRect().width;
-    if (!width) continue;
-    const style=window.getComputedStyle(name);
-    ctx.font=style.font;
-    const textWidth=ctx.measureText(name.textContent).width;
-    if (textWidth>width) name.style.fontSize=`${parseFloat(style.fontSize)*width/textWidth*.98}px`;
+  for (const selector of [".score-card-rp", ".score-card-name, .score-card-area"]) {
+    for (const name of board.querySelectorAll(selector)) {
+      name.style.fontSize="";
+      const width=name.getBoundingClientRect().width;
+      if (!width) continue;
+      const style=window.getComputedStyle(name);
+      ctx.font=style.font || `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const textWidth=ctx.measureText(name.textContent).width;
+      if (textWidth>width) name.style.fontSize=`${parseFloat(style.fontSize)*width/textWidth*.98}px`;
+      if (name.clientWidth && name.scrollWidth>name.clientWidth) {
+        const size=parseFloat(window.getComputedStyle(name).fontSize);
+        name.style.fontSize=`${size*name.clientWidth/name.scrollWidth*.98}px`;
+      }
+    }
   }
   ctx.restore();
 }
@@ -673,7 +679,7 @@ function followCardAnimations(update) {
 function createScoreCard(score,item,isSearch=false,searchMatch=false) {
     const card=document.createElement("button"), info=document.createElement("span"), heading=document.createElement("span");
     const number=document.createElement("span"), rank=document.createElement("span"), value=document.createElement("span");
-    const name=document.createElement("span"), area=document.createElement("span");
+    const nameRow=document.createElement("span"), name=document.createElement("span"), rp=document.createElement("span"), area=document.createElement("span");
     const shop=document.createElement("span"), phase=document.createElement("span");
     card.className=`score-card${isSearch?" search":selectionMode==="predicted"?" predicted":""}${score.pink?" pink":""}${searchMatch?" search-match":""}`;
     card.type="button";
@@ -727,6 +733,15 @@ function createScoreCard(score,item,isSearch=false,searchMatch=false) {
     rank.append(value);
     name.className="score-card-name";
     name.textContent=score.name || "名前不明";
+    nameRow.className="score-card-name-row";
+    rp.className="score-card-rp";
+    const rawPoint=score.point;
+    const point=rawPoint!==null && rawPoint!==undefined &&
+      (typeof rawPoint==="number" || (typeof rawPoint==="string" && rawPoint.trim()!==""))
+      ? Number(rawPoint) : NaN;
+    rp.textContent=Number.isFinite(point) && point>=0 ? `RP：${point.toLocaleString("ja-JP")}` : "RP：—";
+    rp.title=rp.textContent;
+    nameRow.append(name,rp);
     area.className="score-card-area";
     area.textContent=score.area || "エリア不明";
     shop.className="score-card-shop";
@@ -737,7 +752,7 @@ function createScoreCard(score,item,isSearch=false,searchMatch=false) {
     phase.className="score-card-phase";
     phase.textContent="Ph：不明";
     heading.append(number,rank,phase);
-    info.append(heading,name,area,shop);
+    info.append(heading,nameRow,area,shop);
     card.append(info);
     return card;
 }
@@ -1120,14 +1135,18 @@ $("refresh").addEventListener("click",async()=>{
 });
 if (viewerLinked) {
   window.waveRevision=0;
-  window.setWaveLogState=({date,displayDate,disabled,usage})=>{
+  window.getWaveVersion=()=>$("waveVersion").textContent.trim();
+  window.setWavePredictionLogic=logic=>{
+    const valid=typeof logic?.name==="string" && logic.name && typeof logic.version==="string" && logic.version;
+    $("prediction-logic").textContent=valid ? `${logic.name} v${logic.version}` : "予測方式：取得失敗";
+    $("prediction-logic").hidden=false;
+  };
+  window.setWaveLogState=({date,displayDate,disabled})=>{
     $("wave-log-export").hidden=false;
     $("wave-log-date").value=date;
     $("wave-selected-date-value").textContent=displayDate;
     $("wave-clear-date").hidden=!date;
     $("wave-log-save").disabled=disabled;
-    $("wave-storage-usage").hidden=false;
-    $("wave-storage-usage").textContent=usage;
   };
   $("wave-log-date").addEventListener("input",event=>{
     try {
@@ -1255,6 +1274,7 @@ if (viewerLinked) {
   $("viewer-status").hidden=false;
   $("viewer-status").textContent="WAVINGで候補評価を開始します。";
   $("source-note").textContent="Viewerと同じ公開データ・記録由来候補と採点を使用します。RELOADはViewerのデータを更新します。AUTOはViewerと共通のデータ自動反映設定で、WAVING／Pauseとは別です。初期表示は予測10枠で、スコア順にも切り替えられます。WAVING中はViewerに切り替えても候補を定期評価し、Pauseで停止します。検索結果が表示中の10人に含まれる場合は赤い太枠で強調します。それ以外は波内の相手を緑色の吹き出しに赤い枠で表示します。検索対象のマーカーには白縁の太い線を引きます。線は通常の検索対象なら赤、Pink管理対象ならPinkです。吹き出しの周期数とPhaseズレは表示時刻から最も近い1周期目以降の予測に対応し、＋は経過、－は到来前です。基点・周期が不明な場合は不明と表示します。予測は1～4周期目をそれぞれ色分けし、5周期目以降は黒で表示します。Pink管理対象は星形にし、塗りをLastUpdateまたは周期の色、引き出し線をPinkにします。同名・同店舗で一意に照合できない場合は別々に表示します。Phaseの手動補正は端末に保存され、反映ボタンで反映済み補正に加わります。学習値に戻すボタンは反映済み・未反映の手動補正を消し、自動学習値に戻します。Recorder内では吹き出しを押すと対戦情報に反映します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。";
+  $("source-note").textContent+=" 吹き出しのRPはランキング取得時の値です。取得できない場合は—と表示し、記録のランクと異なる場合などは予測のRP補正に使用しません。";
   window.acceptViewerSnapshot=({dataset,scores,message})=>{
     if (!running || !active) return false;
     if (dataset) {

@@ -58,6 +58,51 @@ function groupPlayer(name, rankKey, score) {
       tierCandidateCount: 1, effectivePhaseScore: 1 } };
 }
 
+test("RAMP applies rank-specific RP midranks and recent Yellow boundaries", () => {
+  const m = createMatchingContext().ViewerMatching;
+  const make = (name, point, age, pink = false) => ({
+    ...groupPlayer(name, "R7", 1), point,
+    __detail: { ...groupPlayer(name, "R7", 1).__detail, lastUpdateAgeSec: age, isPinkManaged: pink }
+  });
+  const players = [make("low", 1, 120), make("tie1", 2, 120),
+    make("tie2", 2, -1), make("high", 3, 0, true), make("missing", null, null)];
+  m.applyRampScores(players, "R7");
+  assert.equal(players[0].__detail.rampPointBoost, 1);
+  assert.equal(players[0].__detail.rampRecentYellowBoost, 1.2);
+  assert.equal(players[1].__detail.rampPointPercentile, 0.5);
+  assert.equal(players[1].__detail.rampPointBoost, 1.2);
+  assert.equal(players[1].__detail.rampBoost, 1.44);
+  assert.equal(players[1].__score, 1.44);
+  assert.equal(players[2].__detail.rampRecentYellowBoost, 1);
+  assert.equal(players[3].__detail.rampRecentYellowBoost, 1);
+  assert.equal(players[4].__detail.rampPoint, null);
+  assert.equal(players[4].__detail.rampPointBoost, 1);
+  assert.equal(players[4].__detail.rampPointStatus, "missing");
+  assert.equal(players[0].__slotScore, 1.2);
+  assert.equal(m.getCandidateCrossBucketScore(players[0]), 0.6);
+  const r6 = [make("a", 1, 0), make("b", 2, 0), make("c", 3, 0), make("d", 4, 0)];
+  m.applyRampScores(r6, "R6");
+  assert.equal(r6[3].__detail.rampPointBoost, 1.2);
+  assert.equal(r6[3].__detail.rampRecentYellowBoost, 1);
+  const sparse = [make("a", 1, 0), make("b", 2, 0), make("c", 3, 0)];
+  m.applyRampScores(sparse, "R6");
+  assert.equal(sparse[2].__detail.rampPointBoost, 1);
+  const other = [make("a", 1, 0), make("b", 2, 0), make("c", 3, 0), make("d", 4, 0)];
+  m.applyRampScores(other, "R8");
+  assert.equal(other[3].__detail.rampBoost, 1);
+  const mismatch = make("mismatch", 99, 0);
+  mismatch.__recordOnly = true;
+  mismatch.__rankingRankKey = "R6";
+  m.applyRampScores([...other, mismatch], "R6");
+  assert.equal(mismatch.__detail.rampPoint, 99);
+  assert.equal(mismatch.__detail.rampPointStatus, "rank-mismatch");
+  assert.equal(mismatch.__detail.rampPointBoost, 1);
+  const invalid = make("invalid", "not-a-point", 121);
+  m.applyRampScores([invalid], "R7");
+  assert.equal(invalid.__detail.rampPointStatus, "invalid");
+  assert.equal(invalid.__detail.rampRecentYellowBoost, 1);
+});
+
 test("PRIDE slot scoring handles a large reference population without argument overflow", () => {
   const m = createMatchingContext().ViewerMatching;
   const references = Array.from({ length: 150000 }, (_, i) => ({
@@ -379,6 +424,72 @@ test("battle-area shadow weights actual known areas without treating affiliation
     variant: "battleArea", battleAreaWeight: 0.2, scoringConfig: config,
     slotPlan: [], copyAreaHistory: history, evaluationTimeMs: at
   }), /対戦エリア比較/);
+});
+
+test("battle history boost uses all prior same-day matches and leaves unknown areas neutral", () => {
+  const M = createMatchingContext().ViewerMatching;
+  const config = M.resolveScoringConfig({
+    meta: { schemaVersion: 1, version: "test" },
+    candidateSelection: { areaBoost: { battleHistory: { enabled: true, weight: 0.1, smoothingCount: 2 } } }
+  });
+  const at = Date.parse("2026-11-16T10:00:00+09:00");
+  const history = [
+    ...Array.from({ length: 6 }, (_, i) => ({ t: at - i - 1, area: "Tokyo" })),
+    { t: at - 8, area: "Osaka" }, { t: at + 1, area: "Osaka" },
+    { t: at - 24 * 60 * 60 * 1000, area: "Osaka" }, { t: at - 9, area: "" }
+  ];
+  const candidates = [
+    { __historyArea: "Tokyo", __historyAreaSource: "home" },
+    { __historyArea: "Osaka", __historyAreaSource: "battle" },
+    { __historyArea: "", __historyAreaSource: "unavailable" }
+  ].map(p => ({
+    ...p, __rankKey: "R7", __score: 1, __slotScore: 1,
+    __detail: { slotScore: 1, recentAreaAppliedBoost: 1, tierProbability: 1,
+      tierCandidateCount: 1, effectivePhaseScore: 1 }
+  }));
+  M.applyCandidateBattleHistoryBoost(candidates, { scoringConfig: config, copyAreaHistory: history, evaluationTimeMs: at });
+  assert.ok(Math.abs(candidates[0].__slotScore - (1 + 0.1 * 6 / 9)) < 1e-12);
+  assert.ok(Math.abs(candidates[1].__slotScore - (1 + 0.1 / 9)) < 1e-12);
+  assert.equal(candidates[2].__slotScore, 1);
+  assert.equal(candidates[0].__detail.battleHistorySampleCount, 7);
+  assert.equal(candidates[0].__detail.battleHistoryMatchCount, 6);
+  assert.equal(candidates[1].__detail.battleHistoryAreaSource, "battle");
+  assert.equal(candidates[2].__detail.battleHistoryArea, null);
+  assert.equal(candidates[0].__score, 1);
+  assert.equal(M.getCandidateCrossBucketScore(candidates[0]), candidates[0].__slotScore);
+  M.applyCandidateBattleHistoryBoost(candidates, { scoringConfig: config, copyAreaHistory: history, evaluationTimeMs: at });
+  assert.ok(Math.abs(candidates[0].__slotScore - (1 + 0.1 * 6 / 9)) < 1e-12);
+  M.applyCandidateBattleHistoryBoost(candidates, { scoringConfig: config, copyAreaHistory: [], evaluationTimeMs: at });
+  assert.equal(candidates[0].__slotScore, 1);
+  assert.equal(candidates[0].__detail.battleHistorySampleCount, 0);
+  config.candidateSelection.areaBoost.battleHistory.enabled = false;
+  M.applyCandidateBattleHistoryBoost(candidates, { scoringConfig: config, copyAreaHistory: history, evaluationTimeMs: at });
+  assert.equal(candidates[0].__slotScore, 1);
+});
+
+test("battle history can move a matching area into the normal slots", () => {
+  const M = createMatchingContext().ViewerMatching;
+  const config = M.resolveScoringConfig({
+    meta: { schemaVersion: 1, version: "test" },
+    candidateSelection: { areaBoost: { battleHistory: { enabled: true, weight: 0.1, smoothingCount: 2 } } }
+  });
+  const at = Date.parse("2026-11-16T10:00:00+09:00");
+  const candidates = Array.from({ length: 10 }, (_, index) => {
+    const score = index === 9 ? 0.95 : 1;
+    return {
+      name: `P${index}`, __rankKey: "R7", __score: score, __slotScore: score,
+      __historyArea: index === 9 ? "Tokyo" : "Osaka", __historyAreaSource: "home",
+      __detail: { slotScore: score, recentAreaAppliedBoost: 1 }
+    };
+  });
+  const select = () => M.selectNormalCandidatesBySlots(candidates, 8, {}, [{ bucket: "R7", slots: 8 }], { state: {} });
+  assert.equal(select().some(p => p.name === "P9"), false);
+  M.applyCandidateBattleHistoryBoost(candidates, {
+    scoringConfig: config, evaluationTimeMs: at,
+    copyAreaHistory: Array.from({ length: 6 }, (_, index) => ({ t: at - index - 1, area: "Tokyo" }))
+  });
+  assert.equal(select().some(p => p.name === "P9"), true);
+  assert.equal(candidates[9].__score, 0.95);
 });
 
 test("battle-area shadow can change selection without changing production candidates", () => {
@@ -1236,6 +1347,9 @@ test("scoring config resolves defaults, validates inputs and records effective v
     [["candidateSelection", "areaBoost", "recentMatch", "weight"], 0.4],
     [["candidateSelection", "areaBoost", "recentMatch", "windowSize"], 0],
     [["candidateSelection", "areaBoost", "recentMatch", "enabled"], null],
+    [["candidateSelection", "areaBoost", "battleHistory", "weight"], 1.1],
+    [["candidateSelection", "areaBoost", "battleHistory", "smoothingCount"], 0],
+    [["candidateSelection", "areaBoost", "battleHistory", "enabled"], null],
     [["phase", "yellowMaxWeight"], 2],
     [["phase", "maxSampleAgeSec"], 2700],
     [["phase", "pink", "maxShiftSec"], 345],

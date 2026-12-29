@@ -32,6 +32,7 @@
   let viewerReady = false, viewerDayTimer = null, viewerSyncTimer = null, viewerLoadTimer = null, viewerSyncId = 0;
   let viewerToolbarTimer = null, viewerToolbarReady = false, viewerToolbarSeq = 0, viewerToolbarToken = "";
   let viewerCard = null;
+  let viewerSnapshotCache = null;
   let viewerConfirmation = null;
   const selectedSections = Object.fromEntries(Object.entries(sectionTabs).map(([id, sections]) => [id, sections[0][0]]));
   let activeTab = "entry";
@@ -93,15 +94,17 @@
     }
     report(error);
   }
-  function persist(snapshot = structuredClone(state)) {
+  function persist(snapshot = structuredClone(state), draftOnly = false) {
     if (resetComplete) return Promise.reject(new Error("初期化済みです。アプリを開き直してください。"));
+    // Only autosave is draft-only; every other write invalidates the snapshot cache in queue order.
+    const cacheSource = draftOnly ? state : null;
     snapshot = M.withoutCardNumbers(snapshot);
     pending++;
     persistenceStatus();
     const operation = queue.then(async () => {
       if (failure) throw failure;
       revision = await S.write(db, snapshot, revision);
-      sendViewerSnapshot(snapshot);
+      sendViewerSnapshot(snapshot, cacheSource);
     });
     queue = operation.catch(reportPersistenceFailure).finally(() => {
       pending--;
@@ -113,7 +116,7 @@
     markDraftEdits();
     $("saveEntry").textContent = "この対戦を保存";
     updateSaveWarning();
-    void persist().catch(() => { /* persist reports the failure and keeps the in-memory draft. */ });
+    void persist(undefined, true).catch(() => { /* persist reports the failure and keeps the in-memory draft. */ });
   }
   function rememberDetails(details, key, initial = details.open) {
     details.open = detailsOpen.has(key) ? detailsOpen.get(key) : initial;
@@ -257,14 +260,26 @@
       });
     }, Math.max(1, next - now));
   }
-  function sendViewerSnapshot(snapshot) {
+  function sendViewerSnapshot(snapshot, cacheSource = null) {
     if (!viewerReady || !snapshot || resetComplete) return;
     try {
-      const payload = M.viewerSnapshot(snapshot.records, snapshot.draft.values, snapshot.settings.shopAliases);
+      const now = Date.now();
+      const values = snapshot.draft.values;
+      let payload;
+      if (cacheSource && viewerSnapshotCache?.source === cacheSource &&
+          now >= viewerSnapshotCache.at && now < viewerSnapshotCache.validUntil) {
+        payload = { ...viewerSnapshotCache.payload,
+          myRankKey: values.myRank === "ルビー" ? M.viewerRankKey(values.myRank, values.myStars) : null };
+      } else {
+        const result = M.viewerSnapshotDetails(snapshot.records, values, snapshot.settings.shopAliases, now);
+        payload = result.payload;
+        viewerSnapshotCache = cacheSource ? { source: cacheSource, at: now, ...result } : null;
+      }
       const id = String(++viewerSyncId);
       clearTimeout(viewerSyncTimer);
       const card = snapshot.draft.values.card;
-      postViewer({ type: "snapshot", id, payload, cardChanged: viewerCard !== null && viewerCard !== card });
+      postViewer({ type: "snapshot", id, payload, recorderVersion: `V${maintenance.version}`,
+        cardChanged: viewerCard !== null && viewerCard !== card });
       viewerCard = card;
       viewerSyncTimer = setTimeout(() => {
         $("viewerStatus").textContent = "Viewerから同期の応答がありません。ページを再読み込みしてください。";

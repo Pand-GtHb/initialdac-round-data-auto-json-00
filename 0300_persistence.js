@@ -38,6 +38,7 @@
   });
 
   let activeLogDB = null;
+  let logContextProvider = null;
   let copyRecordDays = new Set();
 
   /* =========================================================
@@ -478,6 +479,11 @@
     return tx;
   }
 
+  function setLogContextProvider(provider) {
+    if (provider !== null && typeof provider !== "function") throw new TypeError("ログコンテキストが不正です。");
+    logContextProvider = provider;
+  }
+
   function logEvent(type, payload = {}, options = {}) {
     const db = options.db || activeLogDB;
     if (!db) {
@@ -508,6 +514,7 @@
     const record = {
       t: options.now ?? Date.now(),
       e: type,
+      ...(logContextProvider ? logContextProvider() : {}),
       ...(payload || {})
     };
 
@@ -710,6 +717,7 @@
     initLogDB,
     putLog,
     logEvent,
+    setLogContextProvider,
     pruneLogStore,
     pruneCandidateEventsStore
   };

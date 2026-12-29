@@ -17,7 +17,7 @@ function createBridge() {
       contains() { return false; }
     };
   }
-  const player = { name: "相手", shopname: "店舗", area: "13", starCnt: 6, pink: true, score: 2,
+  const player = { name: "相手", shopname: "店舗", area: "13", starCnt: 6, pink: true, score: 2, point: "12345",
     updateDate: "2026/12/21 11:59:00" };
   const state = {
     generatedAt: "2026/12/21 12:00:00", all: [player], scoringConfig: { phase: {} }, pinkTargets: {},
@@ -28,7 +28,7 @@ function createBridge() {
     matchingContext: { mode: "preview", clickedAtMs: Date.now(), evaluationTimeMs: Date.now() }
   };
   let sent = null, sentContext = null, snapshot = null, tick, observe, reloadChanged, reloadState;
-  let starts = 0, theme = null, waveAuto = null, waveLog = null, now = Date.now(), logDay = "20261228";
+  let starts = 0, theme = null, waveAuto = null, waveLog = null, predictionLogic = null, now = Date.now(), logDay = "20261228";
   const mutations = [];
   const graph = {
     waveRevision: 0,
@@ -36,6 +36,7 @@ function createBridge() {
     setWaveVisible() {},
     setWaveTheme(value) { theme = value; },
     setWaveAutoUpdate(value) { waveAuto = value; },
+    setWavePredictionLogic(value) { predictionLogic = value; },
     setWaveLogState(value) { waveLog = value; },
     setWaveReloadState(value) { reloadState = value; },
     acceptViewerSnapshot(value) { snapshot = value; return true; }
@@ -69,7 +70,8 @@ function createBridge() {
         matchingContext: { mode: "preview", clickedAtMs: now, evaluationTimeMs: now } };
     }
   };
-  const window = { ViewerApp: app, ViewerMatching: { getCandidateSelectionScore: p => p.score },
+  const window = { ViewerApp: app, ViewerMatching: { getCandidateSelectionScore: p => p.score,
+      PREDICTION_LOGIC: { name: "RAMP", version: "1.0" } },
     ViewerUtils: { normalize: text => String(text).normalize("NFKC").trim().toLowerCase() },
     innerWidth: 375, addEventListener() {} };
   const document = {
@@ -93,7 +95,8 @@ function createBridge() {
     sentContext: () => sentContext,
     starts: () => starts, theme: () => theme, waveAuto: () => waveAuto, advance: ms => { now += ms; },
     reloadChanged: () => reloadChanged(), reloadState: () => reloadState, reloadClasses,
-    logChanged: () => mutations[0](), waveLog: () => waveLog, setLogDay: value => { logDay = value; } };
+    logChanged: () => mutations[0](), waveLog: () => waveLog,
+    predictionLogic: () => predictionLogic, setLogDay: value => { logDay = value; } };
 }
 
 test("MW status shows generation and displayed times with formatted counts", () => {
@@ -147,7 +150,7 @@ test("MW reload mirrors Viewer update time and alert state", () => {
   assert.equal(bridge.reloadState().compact, true);
 });
 
-test("MW log export shares Viewer date, button state, and storage usage", async () => {
+test("MW log export shares Viewer date and button state without storage usage", async () => {
   const bridge = createBridge();
   const date = bridge.element("logExportDate");
   const button = bridge.element("analysisLogBtn");
@@ -160,7 +163,7 @@ test("MW log export shares Viewer date, button state, and storage usage", async 
   assert.equal(bridge.waveLog().date, "2026-12-27");
   assert.equal(bridge.waveLog().displayDate, "2026/12/27");
   assert.equal(bridge.element("logExportDateDisplay").textContent, "2026/12/27");
-  assert.equal(bridge.waveLog().usage, usage.textContent);
+  assert.equal(Object.hasOwn(bridge.waveLog(), "usage"), false);
 
   bridge.window.matchingWaveSetLogDate("2026-12-28");
   assert.equal(date.value, "2026-12-28");
@@ -175,11 +178,27 @@ test("MW log export shares Viewer date, button state, and storage usage", async 
   usage.textContent = "localStorage使用量：取得失敗";
   bridge.logChanged();
   assert.equal(bridge.waveLog().disabled, true);
-  assert.equal(bridge.waveLog().usage, usage.textContent);
+  assert.equal(Object.hasOwn(bridge.waveLog(), "usage"), false);
   await assert.rejects(bridge.window.matchingWaveExportLog(""), /利用できません/);
   button.disabled = false;
   bridge.app.exportTodayViewerLogsAsJSON = async () => false;
   await assert.rejects(bridge.window.matchingWaveExportLog(""), /Viewerのログ/);
+});
+
+test("MW receives the active prediction logic and RP for candidate and search cards", () => {
+  const bridge = createBridge();
+  bridge.element("waveFrame").load();
+  assert.deepEqual(bridge.predictionLogic(), { name: "RAMP", version: "1.0" });
+  bridge.window.matchingWaveStart();
+  assert.equal(bridge.snapshot().scores.predicted[0].point, "12345");
+  assert.equal(bridge.snapshot().scores.byScore[0].point, "12345");
+  bridge.state.searchText = "相手";
+  bridge.tick();
+  assert.equal(bridge.snapshot().scores.search[0].point, "12345");
+  bridge.player.point = null;
+  bridge.advance(10000);
+  bridge.tick();
+  assert.equal(bridge.snapshot().scores.predicted[0].point, null);
 });
 
 test("Viewer and MW display the effective default LOG day and follow the 4am boundary", () => {
@@ -232,6 +251,12 @@ test("MW shows the selected LOG date and can clear it without saving", async () 
     Event: class { constructor(type) { this.type = type; } }
   });
   vm.runInContext(html.slice(start, end), context);
+  window.setWavePredictionLogic({ name: "RAMP", version: "1.0" });
+  assert.equal($("prediction-logic").textContent, "RAMP v1.0");
+  assert.equal($("prediction-logic").hidden, false);
+  window.setWavePredictionLogic(null);
+  assert.equal($("prediction-logic").textContent, "予測方式：取得失敗");
+  assert.doesNotMatch(html, /wave-storage-usage/);
   window.setWaveLogState({ date: "2026-12-28", displayDate: "2026/12/28", disabled: false, usage: "usage" });
   assert.equal($("wave-selected-date-value").textContent, "2026/12/28");
   assert.equal($("wave-clear-date").hidden, false);
@@ -844,17 +869,38 @@ test("店舗名は画面幅に合わせて中央を省略し、幅が戻れば�
 test("名前は表示幅に収まるよう縮小し、幅が戻れば元の大きさに戻す", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
   const source = html.slice(html.indexOf("function fitScoreNames("), html.indexOf("function fitScoreShops("));
-  const name = { textContent: "全角六文字名前", clientWidth: 60, style: { fontSize: "" },
+  const name = { textContent: "全角六文字名", clientWidth: 60, style: { fontSize: "" },
     getBoundingClientRect() { return { width: this.clientWidth }; } };
   const ctx = { save() {}, restore() {}, measureText: () => ({ width: 120 }) };
   const context = { ctx, window: { getComputedStyle: () => ({ font: "bold 20px sans-serif", fontSize: "20px" }) } };
   vm.runInNewContext(source, context);
-  const board = { querySelectorAll: () => [name] };
+  const board = { querySelectorAll: selector => selector === ".score-card-rp" ? [] : [name] };
   context.fitScoreNames(board);
   assert.equal(name.style.fontSize, "9.8px");
+  name.scrollWidth = 65;
+  context.window.getComputedStyle = () => ({
+    font: "bold 20px sans-serif", fontSize: name.style.fontSize || "20px"
+  });
+  context.fitScoreNames(board);
+  assert.ok(parseFloat(name.style.fontSize) < 9.8);
+  name.scrollWidth = 0;
   name.clientWidth = 140;
   context.fitScoreNames(board);
   assert.equal(name.style.fontSize, "");
+});
+
+test("RP表示のフォント省略表記が空でも実際のフォントで幅を測る", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const source = html.slice(html.indexOf("function fitScoreNames("), html.indexOf("function fitScoreShops("));
+  const rp = { textContent: "RP：1,234,567", clientWidth: 150, scrollWidth: 100,
+    style: { fontSize: "" }, getBoundingClientRect: () => ({ width: 150 }) };
+  const ctx = { save() {}, restore() {}, measureText: () => ({ width: 100 }) };
+  const context = { ctx, window: { getComputedStyle: () => ({ font: "", fontStyle: "normal",
+    fontWeight: "700", fontSize: "16px", fontFamily: "sans-serif" }) } };
+  vm.runInNewContext(source, context);
+  context.fitScoreNames({ querySelectorAll: selector => selector === ".score-card-rp" ? [rp] : [] });
+  assert.equal(ctx.font, "normal 700 16px sans-serif");
+  assert.equal(rp.style.fontSize, "");
 });
 
 test("固定幅の見出しでPRIDEは幅変更時のみ再計測し、Phaseを残り幅に収める", () => {
@@ -1146,6 +1192,13 @@ test("吹き出しは再描画後も選択でき、引き出し線を維持す�
     ["score-card-number", "score-card-rank", "score-card-phase"]);
   assert.equal(heading.children[0].textContent, "1位");
   assert.equal(info.children.length, 4);
+  assert.equal(card.querySelector(".score-card-rp").textContent, "RP：—");
+  const pointCard = context.createScoreCard({ ...markers[0].score, point: "1234567" }, null);
+  assert.equal(pointCard.querySelector(".score-card-rp").textContent, "RP：1,234,567");
+  const zeroCard = context.createScoreCard({ ...markers[0].score, point: 0 }, null, true);
+  assert.equal(zeroCard.querySelector(".score-card-rp").textContent, "RP：0");
+  const invalidCard = context.createScoreCard({ ...markers[0].score, point: " " }, null);
+  assert.equal(invalidCard.querySelector(".score-card-rp").textContent, "RP：—");
   context.showScoreboard(markers, [], new Set());
   assert.equal(board.children[0], card);
   assert.equal(svg.children.length, 2);

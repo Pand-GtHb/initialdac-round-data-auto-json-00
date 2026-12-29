@@ -12,7 +12,6 @@
   const logDateDisplay = document.getElementById("logExportDateDisplay");
   const logClear = document.getElementById("logExportClear");
   const logButton = document.getElementById("analysisLogBtn");
-  const storageUsage = document.getElementById("copyStorageUsage");
   const intervalMs = 10000;
   let visible = false, intersecting = false, running = false, reloading = false, resizeObserver = null;
   let lastLogDay = null;
@@ -83,7 +82,7 @@
       return { token, identity: key, unique, name: player.name, shop: player.shopname,
         area: app.getAreaDisplayName(player.__recordOnly ? player.__homeArea ?? "" : player.area),
         pink: app.isCopiedPlayer(player), starCnt: player.starCnt, pridePoint: player.pridePoint,
-        onlineBattleRankId: player.onlineBattleRankId, rank: index + 1,
+        onlineBattleRankId: player.onlineBattleRankId, point: player.point ?? null, rank: index + 1,
         value: Number.isFinite(value) ? value : null, wavePhase: candidatePhase(player) };
     };
     const scored = evaluation.matchingScoredAll.map(player => ({ player, value: score(player) }));
@@ -163,6 +162,7 @@
     if (displayMode !== "byScore" && displayMode !== "predicted") return null;
     return { evaluation, displayMode };
   };
+  window.getMatchingWaveVersion = () => frame.contentWindow?.getWaveVersion?.() ?? null;
 
   window.matchingWaveSelect = (token, isSearch = false) => {
     const player = targets.get(token);
@@ -185,7 +185,7 @@
     visible = mode === "wave";
     panel.hidden = !visible;
     document.body.classList.toggle("wave-active", visible);
-    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW013";
+    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW014";
     updateVisibility();
   };
   window.setMatchingWaveTheme = theme => {
@@ -248,8 +248,7 @@
     if (logClear) logClear.hidden = !date;
     frame.contentWindow?.setWaveLogState?.({
       date, displayDate,
-      disabled: !logDate || !logButton || logButton.disabled,
-      usage: storageUsage?.textContent || "localStorage使用量：取得失敗"
+      disabled: !logDate || !logButton || logButton.disabled
     });
   }
   window.matchingWaveSetLogDate = value => {
@@ -271,7 +270,6 @@
   logClear?.addEventListener("click", () => window.matchingWaveSetLogDate(""));
   const logObserver = new MutationObserver(syncLogState);
   if (logButton) logObserver.observe(logButton, { attributes: true, attributeFilter: ["disabled"] });
-  if (storageUsage) logObserver.observe(storageUsage, { childList: true, characterData: true, subtree: true });
   syncLogState();
 
   function syncReloadState() {
@@ -310,6 +308,7 @@
     });
     resizeObserver.observe(body);
     window.setMatchingWaveTheme(window.recordTheme || "light");
+    frame.contentWindow?.setWavePredictionLogic?.(window.ViewerMatching.PREDICTION_LOGIC);
     frame.contentWindow?.setWavePhaseInfo?.(app.getManualPhaseInfo());
     syncReloadState();
     syncLogState();

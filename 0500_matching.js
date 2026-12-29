@@ -13,7 +13,8 @@
   const mapRankKeyToTierKey = ViewerDomain.mapRankKeyToTierKey || (k => k?.startsWith?.("P_") ? "PRIDE" : k);
   const R6_PRIDE_FREQUENCY_STORAGE_KEY = ViewerPersistence.R6_PRIDE_FREQUENCY_STORAGE_KEY || "viewer_r6_pride_frequency_ledger";
   const LOG_STORAGE_LIMITS = ViewerPersistence.LOG_STORAGE_LIMITS || { copyEvents: 50 };
-  const MATCHING_SCRIPT_VERSION = "matching-policy-v14-phase-timing-shadow";
+  const MATCHING_SCRIPT_VERSION = "matching-policy-v17-area-samples";
+  const PREDICTION_LOGIC = Object.freeze({ name: "RAMP", version: "1.1" });
 
   const HISTORICAL_RELIABILITY_K = 100;
   const HISTORICAL_CANDIDATE_COUNT_ALPHA = 0.35;
@@ -90,6 +91,7 @@
         areaBoost: {
           enabled: true, weight: DEFAULT_AREA_BOOST_WEIGHT, smoothingSampleSize: DEFAULT_AREA_SMOOTHING_SAMPLE_SIZE,
           dayRelativeEnabled: false,
+          battleHistory: { enabled: false, weight: 0.1, smoothingCount: 2 },
           recentMatch: {
             enabled: DEFAULT_RECENT_AREA_BOOST_ENABLED,
             weight: DEFAULT_RECENT_AREA_BOOST_WEIGHT,
@@ -165,6 +167,7 @@
       "candidateSelection.slotAllocation.threeGroupDiversityGapThreshold",
       "candidateSelection.areaBoost.weight", "candidateSelection.areaBoost.recentMatch.weight",
       "candidateSelection.areaBoost.recentMatch.maxWeight",
+      "candidateSelection.areaBoost.battleHistory.weight",
       "candidateSelection.areaBoost.diagnosticPhaseWeight", "phase.weight", "phase.yellowMaxWeight",
       "phase.yellow.weight", "phase.pink.weight", "phase.yellow.alpha", "phase.pink.alpha",
       "phaseError.yellowThreshold", "phaseError.pinkThreshold",
@@ -172,6 +175,7 @@
     ]) number(name, 0, 1);
     for (const name of ["historical.reliabilityK", "phase.yellow.baseCycleSec", "phase.pink.baseCycleSec",
       "phaseError.scaleSec", "phase.yellow.maxSampleAgeSec",
+      "candidateSelection.areaBoost.battleHistory.smoothingCount",
       "experimental.dayRelativeArea.smoothingCount"]) number(name, Number.EPSILON, Number.MAX_VALUE);
     for (const name of ["historical.minOwnSamplesForNoBackoff", "phase.yellow.minSamples", "phase.pink.minSamples"]) {
       number(name, 0, Number.MAX_SAFE_INTEGER, true);
@@ -210,6 +214,8 @@
     effective.phase.yellow.weight = Math.min(effective.phase.yellow.weight, effective.phase.yellowMaxWeight);
     const recent = effective.candidateSelection.areaBoost.recentMatch;
     if (!recent.enabled) recent.weight = 0;
+    const battleHistory = effective.candidateSelection.areaBoost.battleHistory;
+    if (!battleHistory.enabled) battleHistory.weight = 0;
     if (!effective.candidateSelection.areaBoost.enabled) effective.candidateSelection.areaBoost.weight = 0;
     return {
       schemaVersion: config.meta.schemaVersion, version: config.meta.version, effective,
@@ -804,6 +810,7 @@
       detail.recentAreaCounterfactualBoostWindow = recentAreaBoost;
       detail.recentAreaCounterfactualSlotScore = boostedSlotScore;
       detail.recentAreaAppliedBoost = recentAreaBoost;
+      detail.battleHistoryBoost = 1;
       detail.slotScore = boostedSlotScore;
       player.__slotScore = boostedSlotScore;
     }
@@ -941,6 +948,63 @@
       player?.__detail?.slotScore ??
       0
     );
+  }
+
+  function applyRampScores(candidates, viewerTier) {
+    const groups = new Map();
+    for (const player of candidates) {
+      const raw = player.point;
+      const missing = raw === null || raw === undefined ||
+        (typeof raw === "string" && raw.trim() === "");
+      const point = !missing && (typeof raw === "number" || typeof raw === "string")
+        ? Number(raw) : NaN;
+      const d = player.__detail;
+      const validPoint = Number.isFinite(point) && point >= 0;
+      const rankMismatch = player.__recordOnly && player.__rankingRankKey !== player.__rankKey;
+      d.rampPoint = validPoint ? point : null;
+      d.rampPointRankKey = player.__recordOnly ? player.__rankingRankKey ?? null : player.__rankKey ?? null;
+      d.rampPointStatus = missing ? "missing" : !validPoint ? "invalid" :
+        rankMismatch ? "rank-mismatch" : "available";
+      d.rampPointPopulation = 0;
+      d.rampPointPercentile = null;
+      d.rampPointBoost = 1;
+      d.rampRecentYellowBoost = 1;
+      if (!validPoint || rankMismatch || !player.__rankKey || !(getCandidateSelectionScore(player) > 0) ||
+          !(getCandidateSlotScore(player) > 0)) continue;
+      if (!groups.has(player.__rankKey)) groups.set(player.__rankKey, []);
+      groups.get(player.__rankKey).push({ player, point });
+    }
+    for (const group of groups.values()) group.sort((a, b) => a.point - b.point);
+    for (const group of groups.values()) {
+      for (let first = 0; first < group.length;) {
+        let end = first + 1;
+        while (end < group.length && group[end].point === group[first].point) end++;
+        const percentile = (first + (end - first) / 2) / group.length;
+        for (let i = first; i < end; i++) {
+          const d = group[i].player.__detail;
+          d.rampPoint = group[i].point;
+          d.rampPointPopulation = group.length;
+          d.rampPointPercentile = percentile;
+          if ((viewerTier === "R6" || viewerTier === "R7") &&
+              group.length >= 4 && percentile >= 0.5) d.rampPointBoost = 1.2;
+        }
+        first = end;
+      }
+    }
+    for (const player of candidates) {
+      const d = player.__detail;
+      if (viewerTier === "R7" && !d.isPinkManaged &&
+          Number.isFinite(d.lastUpdateAgeSec) && d.lastUpdateAgeSec >= 0 &&
+          d.lastUpdateAgeSec <= 120) d.rampRecentYellowBoost = 1.2;
+      d.rampBoost = d.rampPointBoost * d.rampRecentYellowBoost;
+      d.rampBaseScore = getCandidateSelectionScore(player);
+      d.rampBaseSlotScore = getCandidateSlotScore(player);
+      player.__score = d.rampBaseScore * d.rampBoost;
+      d.score = player.__score;
+      player.__slotScore = d.rampBaseSlotScore * d.rampBoost;
+      d.slotScore = player.__slotScore;
+    }
+    assignCandidateSlotRanks(candidates);
   }
 
   function assignCandidateSlotRanks(
@@ -1664,7 +1728,8 @@
       Number(detail.pinkMismatchBoostFactor ?? 1) *
       Number(detail.effectivePhaseScore ?? 0) *
       Number(detail.areaBoost ?? 1) *
-      Number(detail.recentAreaCounterfactualBoostWindow ?? 1);
+      Number(detail.recentAreaCounterfactualBoostWindow ?? 1) *
+      Number(detail.rampBoost ?? 1);
 
     return Number.isFinite(score) && score > 0 ? score : 0;
   }
@@ -1875,6 +1940,7 @@
       const slotScore = getCandidateSlotScore(player) /
         Math.max(Number(detail.recentAreaAppliedBoost ?? 1), Number.EPSILON) * boost;
       detail.recentAreaAppliedBoost = boost;
+      detail.battleHistoryBoost = 1;
       detail.recentAreaCounterfactualBoostWindow = boost;
       detail.recentAreaCounterfactualSlotScore = slotScore;
       detail.diagnosticAreaExpectedCount = expected;
@@ -1883,6 +1949,36 @@
       player.__slotScore = slotScore;
     }
     assignCandidateSlotRanks(candidates, { assignRecentAreaRanks: true });
+  }
+
+  function applyCandidateBattleHistoryBoost(candidates, {
+    scoringConfig = getState()?.scoringConfig, copyAreaHistory = getState()?.copyAreaHistory ?? [],
+    evaluationTimeMs
+  } = {}) {
+    const config = scoringConfig?.candidateSelection?.areaBoost?.battleHistory ??
+      { enabled: false, weight: 0.1, smoothingCount: 2 };
+    const context = buildShadowAreaContext(
+      candidates, copyAreaHistory, evaluationTimeMs, config, "__historyArea");
+    for (const player of candidates) {
+      const detail = player.__detail;
+      const area = String(player.__historyArea ?? "");
+      const observed = area ? context.observedCounts.get(area) ?? 0 : 0;
+      const boost = config.enabled && area
+        ? 1 + config.weight * observed / (context.sampleCount + config.smoothingCount)
+        : 1;
+      const previous = detail.battleHistoryBoost ?? 1;
+      detail.slotScore = getCandidateSlotScore(player) / previous * boost;
+      detail.recentAreaAppliedBoost = (detail.recentAreaAppliedBoost ?? 1) / previous * boost;
+      detail.recentAreaCounterfactualBoostWindow = detail.recentAreaAppliedBoost;
+      detail.recentAreaCounterfactualSlotScore = detail.slotScore;
+      detail.battleHistoryArea = area || null;
+      detail.battleHistoryAreaSource = player.__historyAreaSource ?? "unavailable";
+      detail.battleHistoryMatchCount = observed;
+      detail.battleHistorySampleCount = context.sampleCount;
+      detail.battleHistoryBoost = boost;
+      player.__slotScore = detail.slotScore;
+    }
+    assignCandidateSlotRanks(candidates, { assignSlotRanks: true, assignRecentAreaRanks: true });
   }
 
   function buildShadowCandidateComparison(pool, options) {
@@ -1990,10 +2086,11 @@
           d.phaseDecayLambda = lambda;
           d.timingComparisonStatus = "computed";
           d.effectivePhaseScore = 1 - d.phaseWeight * (1 - d.finalPhaseScore);
-          clone.__score = d.historicalScore * d.realtimeBoost * d.pinkMismatchBoostFactor * d.effectivePhaseScore;
+          clone.__score = d.historicalScore * d.realtimeBoost * d.pinkMismatchBoostFactor * d.effectivePhaseScore *
+            (d.rampBoost ?? 1);
           d.score = clone.__score;
           d.slotScore = d.realtimeBoost * d.pinkMismatchBoostFactor * d.effectivePhaseScore *
-            d.areaBoost * d.prideBandPriorWeight * d.recentAreaAppliedBoost;
+            d.areaBoost * d.prideBandPriorWeight * d.recentAreaAppliedBoost * (d.rampBoost ?? 1);
         } else if (!d.isPinkManaged) {
           unavailablePhaseCount++;
         }
@@ -2030,6 +2127,7 @@
             recent = 1 + weight * Math.sqrt(
               Number(recentHistory.recentWindowCounts[area] ?? 0) / recentHistory.config.windowSize);
           }
+          if (policy.area === "without-day") recent *= d.battleHistoryBoost ?? 1;
           if (policy.area === "day-only") {
             const { boost, expected, observed } = dayArea.details.get(area) ??
               { boost: 1, expected: null, observed: null };
@@ -2044,11 +2142,12 @@
         d.recentAreaCounterfactualBoostWindow = recent;
         // Preserve non-AREA global weighting exactly for AREA-only comparisons.
         if (phasePolicyEnabled && !d.isPinkManaged) {
-          clone.__score = d.historicalScore * d.realtimeBoost * d.pinkMismatchBoostFactor * effective;
+          clone.__score = d.historicalScore * d.realtimeBoost * d.pinkMismatchBoostFactor * effective *
+            (d.rampBoost ?? 1);
           d.score = clone.__score;
         }
         d.slotScore = d.realtimeBoost * d.pinkMismatchBoostFactor * effective *
-          basic * d.prideBandPriorWeight * recent;
+          basic * d.prideBandPriorWeight * recent * (d.rampBoost ?? 1);
       } else if (variant === "battleArea") {
         const area = String(p[areaField] ?? "");
         const observed = area ? dayArea.observedCounts.get(area) ?? 0 : 0;
@@ -2072,10 +2171,11 @@
         const effective = clamp(1 - settings.weight * (1 - d.finalPhaseScore), 0, 1);
         d.phaseWeight = settings.weight;
         d.effectivePhaseScore = effective;
-        clone.__score = d.historicalScore * d.realtimeBoost * d.pinkMismatchBoostFactor * effective;
+        clone.__score = d.historicalScore * d.realtimeBoost * d.pinkMismatchBoostFactor * effective *
+          (d.rampBoost ?? 1);
         d.score = clone.__score;
         d.slotScore = d.realtimeBoost * d.pinkMismatchBoostFactor * effective *
-          d.areaBoost * d.prideBandPriorWeight * d.recentAreaAppliedBoost;
+          d.areaBoost * d.prideBandPriorWeight * d.recentAreaAppliedBoost * (d.rampBoost ?? 1);
       }
       clone.__slotScore = d.slotScore;
       return clone;
@@ -2346,6 +2446,8 @@
 
   const ViewerMatching = {
     MATCHING_SCRIPT_VERSION,
+    PREDICTION_LOGIC,
+    applyRampScores,
     SCORING_POLICY_COMPARISONS,
     PHASE_TIMING_COMPARISONS,
     resolveScoringConfig,
@@ -2390,6 +2492,7 @@
     getRecentAreaBoostConfig,
     applyCandidateAreaHistoryBoost,
     applyCandidateDayRelativeAreaBoost,
+    applyCandidateBattleHistoryBoost,
     applyCandidateAreaPhaseDiagnostics,
     getCandidateSlotScore,
     assignCandidateSlotRanks,

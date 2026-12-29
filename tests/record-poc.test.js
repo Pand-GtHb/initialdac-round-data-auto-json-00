@@ -75,13 +75,14 @@ test("round course names link to official pages only when a link is present", ()
 
 test("Viewer snapshots signal card switches without sending card names", () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
-  const start = source.indexOf("  function sendViewerSnapshot(snapshot) {");
+  const start = source.indexOf("  function sendViewerSnapshot(snapshot,");
   const end = source.indexOf("  function loadViewer()", start);
   assert.ok(start >= 0 && end > start);
   const messages = [];
   const context = vm.createContext({
     viewerReady: true, viewerCard: null, viewerSyncId: 0, viewerSyncTimer: null, resetComplete: false,
-    M: { viewerSnapshot: () => ({ myRankKey: "R6", matches: [] }) },
+    viewerSnapshotCache: null, maintenance: { version: "013-b" },
+    M: { viewerSnapshotDetails: () => ({ payload: { myRankKey: "R6", matches: [] } }) },
     postViewer: message => messages.push(message),
     clearTimeout() {}, setTimeout: () => 1, scheduleViewerDay() {}
   });
@@ -91,7 +92,90 @@ test("Viewer snapshots signal card switches without sending card names", () => {
   context.sendViewerSnapshot(snapshot("架空カードA"));
   context.sendViewerSnapshot(snapshot("架空カードB"));
   assert.deepEqual(messages.map(message => message.cardChanged), [false, false, true]);
+  assert.ok(messages.every(message => message.recorderVersion === "V013-b"));
   assert.ok(messages.every(message => !JSON.stringify(message).includes("架空カード")));
+});
+
+test("draft-only Viewer sync reuses history until a time boundary or another write", () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const start = source.indexOf("  function sendViewerSnapshot(snapshot,");
+  const end = source.indexOf("  function loadViewer()", start);
+  assert.ok(start >= 0 && end > start);
+  let now = Date.parse("2026-12-07T02:00:00+09:00"), builds = 0;
+  const future = { ...record({ opponent: "", homeShop: "", battleArea: "東京都", date: "2026-12-07" }),
+    opponentConfirmedAt: "2026-12-07T03:00:00+09:00" };
+  // A named record is needed for an exact, confirmed time.
+  future.values.opponent = "相手";
+  future.values.homeShop = "旧店";
+  const state = { records: [future], draft: { values: { myRank: "ルビー", myStars: "★★★★", card: "A" } },
+    settings: { shopAliases: { "旧店": "新店" } } };
+  const messages = [];
+  const context = vm.createContext({
+    viewerReady: true, viewerCard: null, viewerSyncId: 0, viewerSyncTimer: null, resetComplete: false,
+    viewerSnapshotCache: null, maintenance: { version: "013-b" }, Date: { now: () => now },
+    M: { ...M, viewerSnapshotDetails(...args) { builds++; return M.viewerSnapshotDetails(...args); } },
+    postViewer: message => messages.push(message),
+    clearTimeout() {}, setTimeout: () => 1, scheduleViewerDay() {}
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const send = (snapshot, token) => {
+    context.sendViewerSnapshot(structuredClone(snapshot), token);
+    assert.deepEqual(JSON.parse(JSON.stringify(messages.at(-1).payload)),
+      M.viewerSnapshot(snapshot.records, snapshot.draft.values, snapshot.settings.shopAliases, now));
+  };
+  send(state, state);
+  state.draft.values.myStars = "★★★★★";
+  send(state, state);
+  assert.equal(builds, 1);
+  assert.equal(messages.at(-1).payload.myRankKey, "R5");
+  now = Date.parse("2026-12-07T03:00:00+09:00");
+  send(state, state);
+  assert.equal(builds, 2);
+  assert.equal(messages.at(-1).payload.areaMatches.length, 1);
+  now = Date.parse("2026-12-07T02:30:00+09:00");
+  send(state, state);
+  assert.equal(builds, 3);
+  assert.equal(messages.at(-1).payload.areaMatches.length, 0);
+  const changed = structuredClone(state);
+  changed.settings.shopAliases["旧店"] = "別店";
+  send(changed, null);
+  send(state, state);
+  assert.equal(builds, 5);
+  now = Date.parse("2026-12-07T04:00:00+09:00");
+  send(state, state);
+  assert.equal(builds, 6);
+  assert.equal(messages.at(-1).payload.day, "2026-12-07");
+});
+
+test("queued writes never reuse a snapshot from a different saved state", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "..", "record-poc", "app.js"), "utf8");
+  const persist = source.slice(source.indexOf("  function persist("), source.indexOf("  function autosave()"));
+  const send = source.slice(source.indexOf("  function sendViewerSnapshot(snapshot,"),
+    source.indexOf("  function loadViewer()"));
+  let state = { records: [record({ opponent: "旧", battleArea: "東京都", date: "2026-12-07" })],
+    draft: { values: { myRank: "ルビー", myStars: "★★★★", card: "A" } }, settings: { shopAliases: {} } };
+  const next = structuredClone(state);
+  next.records[0].values.opponent = "新";
+  const messages = [];
+  const context = vm.createContext({
+    state, structuredClone, Promise, db: {}, revision: 0, pending: 0, failure: null,
+    queue: Promise.resolve(), resetComplete: false, viewerReady: true, viewerCard: null,
+    viewerSyncId: 0, viewerSyncTimer: null, viewerSnapshotCache: null,
+    Date: { now: () => Date.parse("2026-12-07T02:00:00+09:00") },
+    M, S: { write: async (_db, _snapshot, revision) => revision + 1 },
+    maintenance: { version: "013-b" }, persistenceStatus() {}, reportPersistenceFailure(error) { throw error; },
+    postViewer: message => messages.push(message), clearTimeout() {}, setTimeout: () => 1, scheduleViewerDay() {}
+  });
+  vm.runInContext(persist + send, context);
+  const writes = [
+    context.persist(undefined, true),
+    context.persist(next),
+    context.persist(undefined, true)
+  ];
+  context.state = next;
+  writes.push(context.persist(undefined, true));
+  await Promise.all(writes);
+  assert.deepEqual(messages.map(message => message.payload.matches[0].name), ["旧", "新", "旧", "新"]);
 });
 
 function viewerPasteFixture(values, confirmation) {
@@ -293,7 +377,7 @@ test("Viewer snapshot includes only identifiable saved matches in the current JS
     { "旧店": "新店" }, Date.parse("2026-12-07T02:00:00+09:00"));
   assert.equal(snapshot.day, "2026-12-06");
   assert.equal(snapshot.myRankKey, "R4");
-  assert.deepEqual(Object.keys(snapshot), ["day", "myRankKey", "matches", "phaseLearning"]);
+  assert.deepEqual(Object.keys(snapshot), ["day", "myRankKey", "matches", "areaMatches", "phaseLearning"]);
   assert.deepEqual(snapshot.matches.map(item => item.name), ["開始", "別カード", "時刻なし", "不明"]);
   assert.deepEqual(snapshot.matches[0], {
     name: "開始", shop: "新店", rank: "PRIDE", rankKey: "P_C", pridePoint: "500", area: "東京都",
@@ -304,6 +388,36 @@ test("Viewer snapshot includes only identifiable saved matches in the current JS
     Date.parse("2026-12-07T04:00:00+09:00")).matches, []);
   assert.equal(M.viewerSnapshot([], { myRank: "PRIDE", myStars: "500" }, {},
     Date.parse("2026-12-07T02:00:00+09:00")).myRankKey, null);
+});
+
+test("Viewer snapshot sends unidentified matches only as area samples on the current game day", () => {
+  const saved = (name, area, date, time, id) => ({
+    ...record({ opponent: name, homeShop: "所属店", battleArea: area, date }),
+    ...(time ? { opponentConfirmedAt: time } : {}), ...(id ? { id } : {})
+  });
+  const records = [
+    saved("", "東京都", "2026-12-06", "2026-12-06T03:59:59+09:00"),
+    saved("", "東京都", "2026-12-06", "2026-12-06T04:00:00+09:00"),
+    saved("相手不明 (Data_No. 818)", "東京都", "2026-12-07", null, "excel-datano:818"),
+    saved("相手", "大阪府", "2026-12-07", "2026-12-07T01:00:00+09:00"),
+    saved("相手", "大阪府", "2026-12-07", "2026-12-07T01:01:00+09:00"),
+    saved("", "東京都", "2026-12-07", "2026-12-07T03:00:00+09:00"),
+    saved("", "", "2026-12-07", null),
+    saved("", "東京都", "", null)
+  ];
+  const snapshot = M.viewerSnapshot(records, { myRank: "", myStars: "" }, {},
+    Date.parse("2026-12-07T02:00:00+09:00"));
+  assert.deepEqual(snapshot.areaMatches, [
+    { area: "東京都", at: Date.parse("2026-12-06T04:00:00+09:00") },
+    { area: "東京都", at: Date.parse("2026-12-07T00:00:00+09:00") },
+    { area: "大阪府", at: Date.parse("2026-12-07T01:00:00+09:00") },
+    { area: "大阪府", at: Date.parse("2026-12-07T01:01:00+09:00") }
+  ]);
+  assert.deepEqual(snapshot.matches.map(item => item.name), ["相手", "相手"]);
+  assert.deepEqual(snapshot.phaseLearning, { yellow: [], pink: [] });
+  const nextDay = M.viewerSnapshot(records, { myRank: "", myStars: "" }, {},
+    Date.parse("2026-12-07T04:00:00+09:00"));
+  assert.deepEqual(nextDay.areaMatches, []);
 });
 
 test("Viewer ranks follow the existing PRIDE bands", () => {

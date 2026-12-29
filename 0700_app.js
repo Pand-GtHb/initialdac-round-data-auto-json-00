@@ -74,6 +74,7 @@
     getLogDB,
     putLog,
     logEvent,
+    setLogContextProvider,
     pruneLogStore,
     pruneCandidateEventsStore
   } = ViewerPersistence || {};
@@ -93,6 +94,8 @@
 
   const {
     MATCHING_SCRIPT_VERSION,
+    PREDICTION_LOGIC,
+    applyRampScores,
     resolveScoringConfig,
     getScoringConfigSnapshot,
     getMatchingSlotCounts,
@@ -104,6 +107,7 @@
     getRecentAreaBoostConfig,
     applyCandidateAreaHistoryBoost,
     applyCandidateDayRelativeAreaBoost,
+    applyCandidateBattleHistoryBoost,
     applyCandidateAreaPhaseDiagnostics,
     getCandidateSlotScore,
     buildMatchingSlotBucketProbabilities,
@@ -164,11 +168,23 @@ const STATE = {
   MATCHING: "matching"
 };
 
-const ANALYSIS_SCRIPT_VERSION = "analysis-v27-record-phase-learning";
-const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v28_send_snapshot";
+const ANALYSIS_SCRIPT_VERSION = "analysis-v31-component-versions";
+const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v31_versions";
 const MAX_LOG_LINES = 100;
 const DEFAULT_FILTER_MINUTES = 60;
 const DEFAULT_MY_RANK_KEY = "R7";
+let recordBridgeVersion = null;
+
+function analysisVersionContext() {
+  const viewer = typeof document !== "undefined" && typeof document.getElementById === "function"
+    ? document.getElementById("viewerVersion")?.textContent?.trim() || null : null;
+  const matchingWave = typeof window !== "undefined" && typeof window.getMatchingWaveVersion === "function"
+    ? window.getMatchingWaveVersion() : null;
+  return { predictionLogic: PREDICTION_LOGIC,
+    componentVersions: { viewer, matchingWave: matchingWave || null, recorder: recordBridgeVersion } };
+}
+
+setLogContextProvider(analysisVersionContext);
 /*
  * 診断比較は本番選出・学習・保存上限を変更しない。
  * 候補外記録のsearchMemoは部分文字列でもよく、相手名ではない。
@@ -217,6 +233,7 @@ async function buildStartupRecord() {
     logSchemaVersion: ANALYSIS_LOG_SCHEMA_VERSION,
     scriptVersion: ANALYSIS_SCRIPT_VERSION,
     matchingScriptVersion: MATCHING_SCRIPT_VERSION,
+    ...analysisVersionContext(),
     configVersion: State.scoringConfig?.meta?.version ?? null,
     configChecksum: State.scoringConfig ? analysisChecksum(State.scoringConfig) : null,
     scriptChecksum,
@@ -535,6 +552,10 @@ const CANDIDATE_TIMING_COLUMNS = [
   "lastUpdateAgeSec", "pinkLastEncounterAtMs", "pinkLastEncounterAgeSec",
   "cooldownRemainingSec", "cooldownCycleSec", "cooldownDurationSec", "cycleSec"
 ];
+const RAMP_COLUMNS = [
+  "rampPoint", "rampPointRankKey", "rampPointStatus", "rampPointPopulation", "rampPointPercentile", "rampPointBoost",
+  "rampRecentYellowBoost", "rampBoost", "rampBaseScore", "rampBaseSlotScore"
+];
 const ALL_CANDIDATES_COLUMNS = [
   "globalScoreRank",
   "name",
@@ -617,7 +638,10 @@ const ALL_CANDIDATES_COLUMNS = [
   "phaseSampleCount",
   "phaseTrust",
   "phaseAdjustValue",
-  ...CANDIDATE_TIMING_COLUMNS
+  ...CANDIDATE_TIMING_COLUMNS,
+  "battleHistoryArea", "battleHistoryAreaSource", "battleHistoryMatchCount",
+  "battleHistorySampleCount", "battleHistoryBoost",
+  ...RAMP_COLUMNS
 ];
 const AREA_PHASE_DIAGNOSTIC_COLUMNS = [
   "areaBucketScoredCandidateCount", "areaBucketPhaseMatchedCount", "areaBucketPhaseMatchCount30",
@@ -2460,6 +2484,17 @@ function buildRecordIntegration(snapshot, players, areas, now = Date.now()) {
   const recordNames = new Map();
   const overrideKeys = new Set();
   const areaHistory = [];
+  const areaMatches = snapshot.areaMatches === undefined ? snapshot.matches : snapshot.areaMatches;
+  if (!Array.isArray(areaMatches)) throw new Error("記録アプリの対戦エリア実績が不正です。");
+  for (const match of areaMatches) {
+    if (!match || typeof match.area !== "string" || !Number.isFinite(match.at) ||
+        match.at > now || buildDailyKey(new Date(match.at), 540) !== day) {
+      throw new Error("記録アプリの対戦エリア実績が不正です。");
+    }
+    const area = match.area.trim() ? areaKeys.get(match.area) : undefined;
+    if (area !== undefined && area !== null) areaHistory.push({ t: match.at, area });
+  }
+  areaHistory.sort((a, b) => a.t - b.t);
   const sorted = [...snapshot.matches].sort((a, b) => a.at - b.at);
   for (const match of sorted) {
     if (!match || typeof match.name !== "string" || typeof match.shop !== "string" ||
@@ -2508,7 +2543,6 @@ function buildRecordIntegration(snapshot, players, areas, now = Date.now()) {
       battleArea: area ?? ""
     };
     latest.set(key, { match, player, shop });
-    if (area !== undefined && area !== null) areaHistory.push({ t: match.at, area });
   }
   const candidates = [];
   for (const { match, player, shop } of latest.values()) {
@@ -2524,6 +2558,7 @@ function buildRecordIntegration(snapshot, players, areas, now = Date.now()) {
       onlineBattleRankId: ruby ? RUBY_ID : "",
       starCnt: ruby ? Number(match.rankKey.slice(1)) : 0,
       pridePoint: pride ? match.pridePoint : "",
+      __rankingRankKey: player ? getPlayerRankKey(player) : null,
       __recordOnly: true
     };
     if (getPlayerRankKey(candidate) !== match.rankKey) continue;
@@ -2659,6 +2694,7 @@ function expireRecordIntegration() {
       State.recordSnapshot.day.replace(/-/g, "") === buildDailyKey(new Date(), 540)) return false;
   clearRecordIntegration();
   recordBridgeConnected = false;
+  recordBridgeVersion = null;
   showRecordBridgeStatus(false);
   if (isRecordFrame()) window.parent.postMessage({ channel: RECORD_CHANNEL, type: "ready" }, RECORD_PARENT_ORIGIN);
   return true;
@@ -2752,6 +2788,7 @@ function saveSendCandidateSnapshot(evaluation, request) {
     id, t: request.requestedAt, e: "candidate",
     logSchemaVersion: ANALYSIS_LOG_SCHEMA_VERSION, scriptVersion: ANALYSIS_SCRIPT_VERSION,
     matchingScriptVersion: MATCHING_SCRIPT_VERSION, trigger: "record-send",
+    predictionLogic: PREDICTION_LOGIC, cmpComparison: evaluation.matchingCmpComparison,
     evaluationTimeMs: context.evaluationTimeMs, evaluatedAt: context.clickedAtMs,
     evaluationOffsetSec: context.offsetSec,
     viewerTier: snapshot.viewerTier, integratedDataGeneratedAt: snapshot.generatedAt,
@@ -2920,6 +2957,8 @@ function setupRecordBridge() {
       try {
         const fingerprint = JSON.stringify(event.data.payload);
         const snapshotChanged = !recordBridgeConnected || fingerprint !== recordBridgeLastSnapshot;
+        recordBridgeVersion = typeof event.data.recorderVersion === "string" &&
+          /^V[A-Za-z0-9.-]{1,32}$/.test(event.data.recorderVersion) ? event.data.recorderVersion : null;
         if (snapshotChanged) {
           setRecordIntegration(event.data.payload);
           recordBridgeLastSnapshot = fingerprint;
@@ -2931,6 +2970,7 @@ function setupRecordBridge() {
         showRecordBridgeStatus(true);
         window.parent.postMessage({ channel: RECORD_CHANNEL, type: "snapshot-ok", id: event.data.id }, RECORD_PARENT_ORIGIN);
       } catch (error) {
+        recordBridgeVersion = null;
         clearRecordIntegration();
         recordBridgeConnected = false;
         showRecordBridgeStatus(false);
@@ -2944,6 +2984,7 @@ function setupRecordBridge() {
         window.parent.postMessage({ channel: RECORD_CHANNEL, type: "snapshot-error", id: event.data.id }, RECORD_PARENT_ORIGIN);
       }
     } else if (event.data.type === "clear") {
+      recordBridgeVersion = null;
       clearRecordIntegration();
       recordBridgeConnected = false;
       showRecordBridgeStatus(false);
@@ -5423,6 +5464,18 @@ function buildCandidateScore(
     };
 }
 
+function addCandidateAreaContext(player, evaluationTimeMs) {
+  const target = getPinkTarget(player);
+  const battleArea = target?.lastCopiedAt <= evaluationTimeMs ? String(target.battleArea ?? "") : "";
+  const homeArea = String((player.__recordOnly ? player.__homeArea : player.area) ?? "");
+  return {
+    ...player,
+    __battleArea: battleArea,
+    __historyArea: battleArea || homeArea,
+    __historyAreaSource: battleArea ? "battle" : homeArea ? "home" : "unavailable"
+  };
+}
+
 
 
 /* =========================================================
@@ -5473,12 +5526,8 @@ function buildMatchingCandidates(
 
   const baseWithRank =
     base.map(p => ({
-      ...p,
-      __battleArea: getPinkTarget(p)?.battleArea ?? "",
-      __rankKey:
-        getPlayerRankKey(
-          p
-        )
+      ...addCandidateAreaContext(p, evaluationTimeMs),
+      __rankKey: getPlayerRankKey(p)
     }));
 
   /* =====================================
@@ -5644,6 +5693,10 @@ function buildMatchingCandidates(
 
   applyCandidateDayRelativeAreaBoost(scoredAll, { evaluationTimeMs, areaField: "__battleArea" });
 
+  applyCandidateBattleHistoryBoost(scoredAll, { evaluationTimeMs });
+
+  applyRampScores(scoredAll, mapRankKeyToTierKey(State.myRankKey));
+
   if (mode !== "preview") {
     applyCandidateAreaPhaseDiagnostics(
       scoredAll
@@ -5728,6 +5781,30 @@ function buildMatchingCandidates(
     );
   resultState.matchingSlotAllocationDiagnostics =
     adjustedSlotPlan.diagnostics;
+
+  const cmpCandidates = scoreEligible.map(p => {
+    const d = { ...p.__detail };
+    const areaBoost = d.battleHistoryBoost ?? 1;
+    d.rampBoost = 1;
+    d.recentAreaCounterfactualBoostWindow /= areaBoost;
+    d.recentAreaAppliedBoost /= areaBoost;
+    d.slotScore = d.rampBaseSlotScore / areaBoost;
+    return { ...p, __detail: d, __score: d.rampBaseScore, __slotScore: d.slotScore };
+  });
+  const cmpState = {};
+  const cmpNormal = selectNormalCandidatesBySlots(
+    cmpCandidates, slotCounts.normal, slotBucketProbabilities,
+    adjustedSlotPlan.plan.map(entry => ({ ...entry })),
+    { state: cmpState, scoringConfig: State.scoringConfig }
+  );
+  const cmpCross = selectCrossBucketCandidates(cmpCandidates, cmpNormal, slotCounts.crossBucket);
+  const cmpWildcard = selectWildcardCandidates(cmpCandidates, [...cmpNormal, ...cmpCross], slotCounts.wildcard);
+  resultState.matchingCmpComparison = {
+    name: "CMP", version: "1.0", selection: [...cmpNormal, ...cmpCross, ...cmpWildcard]
+      .map((p, index) => ({ name: p.name, shopname: p.shopname ?? "", rankKey: p.__rankKey,
+        selectionRank: index + 1 })),
+    scope: "same-candidates-and-slot-plan-without-ramp-or-battle-history"
+  };
 
   const normalSelected =
     selectNormalCandidatesBySlots(
@@ -6658,6 +6735,7 @@ async function exportTodayViewerLogsAsJSON() {
       Date.now(),
     scriptVersion: ANALYSIS_SCRIPT_VERSION,
     matchingScriptVersion: MATCHING_SCRIPT_VERSION,
+    ...analysisVersionContext(),
 
     rawDate,
 
@@ -6826,6 +6904,12 @@ function buildScoreBreakdownLog(
   if (slim) {
 
     return {
+      ...Object.fromEntries(RAMP_COLUMNS.map(key => [key, detail[key] ?? null])),
+      battleHistoryArea: detail.battleHistoryArea ?? null,
+      battleHistoryAreaSource: detail.battleHistoryAreaSource ?? null,
+      battleHistoryMatchCount: detail.battleHistoryMatchCount ?? null,
+      battleHistorySampleCount: detail.battleHistorySampleCount ?? null,
+      battleHistoryBoost: detail.battleHistoryBoost ?? null,
       ...Object.fromEntries(CANDIDATE_TIMING_COLUMNS.map(key => [key, detail[key] ?? null])),
       historicalScore:
         Number(detail.historicalScore ?? 0),
@@ -6942,6 +7026,12 @@ function buildScoreBreakdownLog(
   }
 
   return {
+    ...Object.fromEntries(RAMP_COLUMNS.map(key => [key, detail[key] ?? null])),
+    battleHistoryArea: detail.battleHistoryArea ?? null,
+    battleHistoryAreaSource: detail.battleHistoryAreaSource ?? null,
+    battleHistoryMatchCount: detail.battleHistoryMatchCount ?? null,
+    battleHistorySampleCount: detail.battleHistorySampleCount ?? null,
+    battleHistoryBoost: detail.battleHistoryBoost ?? null,
     ...Object.fromEntries(CANDIDATE_TIMING_COLUMNS.map(key => [key, detail[key] ?? null])),
     historicalScore:
       Number(detail.historicalScore ?? 0),
@@ -7191,7 +7281,13 @@ function buildAllCandidateRow(
     Number(d.phaseSampleCount ?? 0),
     Number(d.phaseTrust ?? 1),
     Number(d.phaseAdjustValue ?? 0),
-    ...CANDIDATE_TIMING_COLUMNS.map(key => d[key] ?? null)
+    ...CANDIDATE_TIMING_COLUMNS.map(key => d[key] ?? null),
+    d.battleHistoryArea ?? null,
+    d.battleHistoryAreaSource ?? null,
+    d.battleHistoryMatchCount ?? null,
+    d.battleHistorySampleCount ?? null,
+    d.battleHistoryBoost ?? null,
+    ...RAMP_COLUMNS.map(key => d[key] ?? null)
   ];
 
 }
@@ -7345,7 +7441,7 @@ function saveCopyEventUnified(
       : Date.now();
     scoredPlayer =
       buildCandidateScore(
-        { ...player, __battleArea: getPinkTarget(player)?.battleArea ?? "" },
+        addCandidateAreaContext(player, copyEvaluationTimeMs),
         State.matchingTierCounts,
         buildViewerHistoricalContext(
           State.myRankKey
@@ -7380,6 +7476,8 @@ function saveCopyEventUnified(
     );
 
     applyCandidateDayRelativeAreaBoost(diagnosticCandidates, { evaluationTimeMs: copyEvaluationTimeMs, areaField: "__battleArea" });
+
+    applyCandidateBattleHistoryBoost(diagnosticCandidates, { evaluationTimeMs: copyEvaluationTimeMs });
 
     applyCandidateAreaPhaseDiagnostics(
       diagnosticCandidates
@@ -8263,6 +8361,8 @@ function saveCandidateEvent(
       ANALYSIS_LOG_SCHEMA_VERSION,
     scriptVersion: ANALYSIS_SCRIPT_VERSION,
     matchingScriptVersion: MATCHING_SCRIPT_VERSION,
+    predictionLogic: PREDICTION_LOGIC,
+    cmpComparison: State.matchingCmpComparison,
 
     e: "candidate",
 

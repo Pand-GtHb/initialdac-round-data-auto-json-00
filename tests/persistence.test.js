@@ -288,6 +288,24 @@ test("record send history reports uninitialized, transaction start and abort fai
   }
 });
 
+test("log context is captured for runtime events at the time each event is written", () => {
+  const saved = [];
+  const db = { transaction: () => ({ objectStore: () => ({ put: record => saved.push(record) }) }) };
+  let version = "V013-b";
+  p.setLogContextProvider(() => ({ predictionLogic: { name: "RAMP", version: "1.1" },
+    componentVersions: { recorder: version } }));
+  try {
+    p.logEvent("runtime", { message: "first" }, { db });
+    version = null;
+    p.logEvent("runtime", { message: "second" }, { db });
+    assert.equal(saved[0].componentVersions.recorder, "V013-b");
+    assert.equal(saved[1].componentVersions.recorder, null);
+    assert.equal(saved[0].predictionLogic.version, "1.1");
+  } finally {
+    p.setLogContextProvider(null);
+  }
+});
+
 test("startup and copy-save cleanup enforce the same 14-day policy", async () => {
   const fs = require("node:fs");
   const vm = require("node:vm");
