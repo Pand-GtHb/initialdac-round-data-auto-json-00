@@ -307,7 +307,7 @@ test("MW scores carry their own phase even when the wave excludes old data", () 
 
 test("MW marker layout handles populations exceeding the argument limit", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
-  const start = html.indexOf("function layoutMarkers(");
+  const start = html.indexOf("function phasePosition(");
   const end = html.indexOf("function choose(", start);
   assert.ok(start >= 0 && end > start);
   const context = vm.createContext({
@@ -325,7 +325,7 @@ test("MW marker layout handles populations exceeding the argument limit", () => 
 
 test("Pink markers are larger when space permits and remain separated in crowded lanes", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
-  const source = html.slice(html.indexOf("function layoutMarkers("), html.indexOf("function choose("));
+  const source = html.slice(html.indexOf("function phasePosition("), html.indexOf("function choose("));
   const context = vm.createContext({
     RANKS: [0], PLANE_WIDTH: 100,
     projection: (lane, seconds) => ({ x: lane * 100, y: seconds * 100, scale: 1 })
@@ -343,6 +343,55 @@ test("Pink markers are larger when space permits and remain separated in crowded
     for (let j = i + 1; j < crowded.length; j++) {
       const a = crowded[i], b = crowded[j];
       assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= radius(a) + radius(b));
+    }
+  }
+});
+
+test("nearest predicted marker moves right and grows within 30 seconds of its phase", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const source = html.slice(html.indexOf("function phasePosition("), html.indexOf("function choose("));
+  const context = vm.createContext({
+    RANKS: [0], PLANE_WIDTH: 100,
+    projection: lane => ({ x: lane * 100, y: 100, scale: 1 })
+  });
+  vm.runInContext(source, context);
+  const phase = { anchorAtMs: 100000, cycleSec: 100 };
+  const marker = (now, cycle = 1, pink = false, playerPhase = phase) => {
+    const event = { cycle, record: { id: 1, pink, phase: playerPhase } };
+    const [item] = context.layoutMarkers([{ rank: 0, time: 200, events: [event] }], [0, 1], now);
+    return item;
+  };
+  const radius = (...args) => { const item = marker(...args); return Math.min(item.rx, item.ry); };
+  assert.equal(radius(169), 9);
+  assert.equal(radius(170), 9);
+  assert.equal(radius(185), 13.5);
+  assert.equal(radius(200), 18);
+  assert.equal(radius(215), 13.5);
+  assert.equal(radius(230), 9);
+  assert.equal(radius(200, 0), 9);
+  assert.equal(radius(200, 2), 9);
+  assert.ok(Math.abs(radius(200, 1, true) - 32.4) < 1e-10);
+  assert.equal(radius(200, 1, false, null), 9);
+  assert.equal(radius(99), 9);
+  assert.equal(radius(200, 1, false, { anchorAtMs: 100000, cycleSec: 0 }), 9);
+  assert.ok(marker(170).x < marker(185).x);
+  assert.ok(marker(185).x < marker(200).x);
+  assert.equal(marker(185).x, marker(215).x);
+  assert.equal(marker(170).x, marker(230).x);
+  assert.equal(marker(200, 0).x, marker(170).x);
+  assert.equal(marker(200, 2).x, marker(170).x);
+  assert.equal(marker(200, 1, false, null).x, marker(170).x);
+  const mixed = context.layoutMarkers([{ rank: 0, time: 200, events: [
+    { cycle: 1, record: { id: 1, phase } },
+    { cycle: 1, record: { id: 2, phase: null } }
+  ] }], [0, 1], 200);
+  assert.ok(mixed[0].x > mixed[1].x);
+  const events = Array.from({ length: 5 }, (_, id) => ({ cycle: 1, record: { id, phase, pink: id === 1 } }));
+  const markers = context.layoutMarkers([{ rank: 0, time: 200, events }], [0, 1], 200);
+  for (let i = 0; i < markers.length; i++) {
+    for (let j = i + 1; j < markers.length; j++) {
+      const a = markers[i], b = markers[j];
+      assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= Math.min(a.rx, a.ry) + Math.min(b.rx, b.ry));
     }
   }
 });
@@ -710,6 +759,7 @@ test("検索候補が10人に含まれなくても対応する円へ線を表示
     document: { createElementNS: () => node() }, fitScoreShops() {}, fitScoreHeadings() {}, animateCardChanges() {}, followCardAnimations() {},
     chooseConnectorAnchors: () => []
   };
+  vm.runInNewContext(html.slice(html.indexOf("function phasePosition("), html.indexOf("function layoutMarkers(")), context);
   vm.runInNewContext(source, context);
   context.showScoreboard([], [{ score: { sourceIndex: 2 }, item: { x: 400, y: 200 } }], new Set());
   assert.equal(scoreboard.hidden, true);
@@ -740,7 +790,7 @@ test("波の予測はYellowとPinkそれぞれの基点・学習周期を使い�
   const base = { updateDate: "2026/12/21 11:58:00", onlineBattleRankId: ruby, starCnt: 6, shopname: "店" };
   const millis = text => context.parseJst(text) * 1000;
   const data = context.prepare({ generatedAt: "2026/12/21 12:00:00", records: [
-    { ...base, name: "Yellow", wavePhase: { anchorAtMs: millis("2026/12/21 11:58:00"),
+    { ...base, name: "Yellow", point: "2000", wavePhase: { anchorAtMs: millis("2026/12/21 11:58:00"),
       cycleSec: 360, anchorType: "last-update", pink: false } },
     { ...base, name: "Pink", wavePhase: { anchorAtMs: millis("2026/12/21 11:59:30"),
       cycleSec: 300, anchorType: "pink-last-match", pink: true } },
@@ -759,6 +809,8 @@ test("波の予測はYellowとPinkそれぞれの基点・学習周期を使い�
   assert.equal(event("記録のみ").time, context.parseJst("2026/12/21 12:07:00"));
   assert.equal(event("記録のみ").cycle, 1);
   assert.equal(data.records.length, 4);
+  assert.equal(data.records.find(record => record.name === "Yellow").point, 2000);
+  assert.equal(data.records.find(record => record.name === "Pink").point, null);
   assert.equal(data.records.find(record => record.name === "不明").phase, null);
   assert.equal(data.identityCounts.get(JSON.stringify(["Yellow", "店"])), 2);
 });
@@ -989,6 +1041,111 @@ test("Pink対象はLastUpdate・各周期の色で星形に塗り、通常対象
   assert.equal(operations.includes("line"), false);
 });
 
+test("RPの相対色と柱の高さは不明・同値・上限を区別する", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const source = html.slice(html.indexOf("function parseRp("), html.indexOf("function prepare("));
+  const context = {};
+  vm.runInNewContext(source, context);
+  for (const value of [null, undefined, "", " ", -1, "invalid", Infinity, true]) {
+    assert.equal(context.parseRp(value), null);
+    assert.equal(context.rpBackground(context.parseRp(value), 0, 100), "#fff");
+    assert.equal(context.rpColumnHeight(context.parseRp(value)), 0);
+  }
+  for (const [value, color] of [[0, "rgb(255, 240, 168)"], [1, "rgb(188, 234, 194)"],
+    [2, "rgb(183, 218, 250)"], [3, "rgb(204, 184, 237)"]]) {
+    assert.equal(context.rpBackground(context.parseRp(String(value)), 0, 3), color);
+  }
+  assert.equal(context.rpBackground(100, 100, 100), "rgb(186, 226, 222)");
+  assert.notEqual(context.rpBackground(1.25, 0, 3), context.rpBackground(1.5, 0, 3));
+  for (const [value, height] of [[0, 0], [100, 9.5], [200, 19], [2000, 45], [20000, 80], [178200, 80]]) {
+    assert.equal(context.rpColumnHeight(value), height);
+  }
+});
+
+test("表示中の10枠と検索結果を一緒に相対着色し、表示変更で範囲を更新する", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const colors = html.slice(html.indexOf("function parseRp("), html.indexOf("function prepare("));
+  const source = html.slice(html.indexOf("function updateRpColors("), html.indexOf("function showScoreboard("));
+  const card = () => ({ style: {} });
+  const elements = {
+    scoreboard: { hidden: false, children: [card(), card(), card()] },
+    "search-results": { hidden: false, children: [card()] },
+    "rp-range": { textContent: "" }
+  };
+  const context = { $: id => elements[id] };
+  vm.runInNewContext(colors + source, context);
+  const scores = [{ score: { point: 0 } }, { score: { point: 500 } }, { score: { point: null } }];
+  const search = [{ score: { point: 1000 } }];
+  context.updateRpColors(scores, search);
+  assert.equal(elements["rp-range"].textContent, "RP：0 → 1,000");
+  assert.equal(elements.scoreboard.children[0].style.backgroundColor, "rgb(255, 240, 168)");
+  assert.equal(elements.scoreboard.children[1].style.backgroundColor, "rgb(186, 226, 222)");
+  assert.equal(elements.scoreboard.children[2].style.backgroundColor, "#fff");
+  assert.equal(elements["search-results"].children[0].style.backgroundColor, "rgb(204, 184, 237)");
+  elements["search-results"].hidden = true;
+  context.updateRpColors(scores, search);
+  assert.equal(elements["rp-range"].textContent, "RP：0 → 500");
+  assert.equal(elements.scoreboard.children[1].style.backgroundColor, "rgb(204, 184, 237)");
+  scores[1].score.point = 0;
+  context.updateRpColors(scores, search);
+  assert.equal(elements["rp-range"].textContent, "RP：0（同値）");
+  assert.equal(elements.scoreboard.children[0].style.backgroundColor, elements.scoreboard.children[1].style.backgroundColor);
+  scores[0].score.point = null;
+  scores[1].score.point = null;
+  context.updateRpColors(scores, search);
+  assert.equal(elements["rp-range"].textContent, "RP：—");
+  assert.equal(elements.scoreboard.children[0].style.backgroundColor, "#fff");
+});
+
+test("Pink星柱の半透明面は外側5点だけに側面線を描き、RPなしは描かない", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const source = html.slice(html.indexOf("function setColumnStroke("), html.indexOf("function columnBase("));
+  const operations = [];
+  const ctx = {
+    save() {}, restore() {}, beginPath() {}, closePath() {},
+    moveTo(...p) { operations.push(["move", ...p]); }, lineTo(...p) { operations.push(["line", ...p]); },
+    bezierCurveTo() {}, fill() { operations.push(["fill", this.fillStyle, this.globalAlpha]); },
+    stroke() { operations.push(["stroke", this.strokeStyle, this.globalAlpha]); }
+  };
+  const context = { ctx };
+  vm.runInNewContext(source, context);
+  context.columnBody(10, 100, 8, 45, "#abcdef", true);
+  assert.deepEqual(operations.filter(op => op[0] === "fill"), [["fill", "#e74e90", .37]]);
+  assert.equal(operations.filter(op => op[0] === "stroke").length, 5);
+  assert.ok(operations.filter(op => op[0] === "stroke").every(op => op[1] === "#ba286b" && op[2] === .3));
+  operations.length = 0;
+  context.columnBody(10, 100, 8, 0, "#abcdef", true);
+  assert.equal(operations.length, 0);
+  context.columnBody(10, 100, 8, 45, "#abcdef", false);
+  assert.deepEqual(operations.find(op => op[0] === "fill"), ["fill", "#abcdef", .37]);
+});
+
+test("柱の根元は床と平行な側面線と同じ輪郭、柱なしでは従来のドットを描く", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
+  const source = html.slice(html.indexOf("function setColumnStroke("), html.indexOf("function columnTop("));
+  const operations = [];
+  const ctx = {
+    save() {}, restore() {}, beginPath() {}, closePath() {},
+    ellipse(...args) { operations.push(["ellipse", ...args]); },
+    moveTo(...args) { operations.push(["move", ...args]); },
+    lineTo(...args) { operations.push(["line", ...args]); },
+    stroke() { operations.push(["stroke", this.strokeStyle, this.globalAlpha, this.lineWidth]); }
+  };
+  const context = { ctx, marker(...args) { operations.push(["marker", ...args]); } };
+  vm.runInNewContext(source, context);
+  context.columnBase(50, 100, 10, 45, "#abcdef", false, false);
+  assert.deepEqual(operations[0].slice(0, 5), ["ellipse", 50, 100, 10, 4.8]);
+  assert.deepEqual(operations[1], ["stroke", "#355c73", .55, 1]);
+  operations.length = 0;
+  context.columnBase(50, 100, 10, 45, "#abcdef", false, true);
+  assert.deepEqual(operations[0], ["move", 50, 95.2]);
+  assert.equal(operations.filter(op => op[0] === "line").length, 9);
+  assert.deepEqual(operations.at(-1), ["stroke", "#ba286b", .3, 1]);
+  operations.length = 0;
+  context.columnBase(50, 100, 10, 0, "#abcdef", true, true);
+  assert.deepEqual(operations, [["marker", 50, 100, 10, "#abcdef", true, true]]);
+});
+
 test("波の現在軸を広げても直近30秒の端の円を描画範囲に収める", () => {
   const html = fs.readFileSync(path.join(__dirname, "..", "matching-wave.html"), "utf8");
   const source = html.slice(html.indexOf("function projection("), html.indexOf("function line("));
@@ -1034,6 +1191,14 @@ test("波の空白クリックは停止・再開し、円の選択や底面外�
     $: () => ({ click: () => { toggles++; } }), choose: (group, event) => { selected = [group, event]; } };
   vm.runInNewContext(projection + handler, context);
   click({ clientX: 360, clientY: 177.5 });
+  assert.deepEqual(selected, ["group", "event"]);
+  assert.equal(toggles, 0);
+  context.hitboxes[0].topY = 275;
+  selected = null;
+  click({ clientX: 360, clientY: 137.5 });
+  assert.deepEqual(selected, ["group", "event"]);
+  selected = null;
+  click({ clientX: 360, clientY: 157.5 });
   assert.deepEqual(selected, ["group", "event"]);
   assert.equal(toggles, 0);
   click({ clientX: 250, clientY: 177.5 });
@@ -1181,6 +1346,8 @@ test("吹き出しは再描画後も選択でき、引き出し線を維持す�
     chooseConnectorAnchors: lines => lines.map(line => ({ x: line.left + 10, y: line.bottom })),
     fitScoreNames() {}, fitScoreShops() {}, fitScoreHeadings() {}, animateCardChanges() {}, followCardAnimations(fn) { follow = fn; }
   };
+  vm.runInNewContext(html.slice(html.indexOf("function phasePosition("), html.indexOf("function layoutMarkers(")), context);
+  vm.runInNewContext(html.slice(html.indexOf("function parseRp("), html.indexOf("function prepare(")), context);
   vm.runInNewContext(source, context);
   const markers = [{ score: { token: "1", identity: "player", rank: 1, name: "相手", shop: "店舗", value: 1, unique: true },
     item: { x: 100, y: 200, event: { record: { phase: { anchorAtMs: 100000, cycleSec: 30 } } } } }];
@@ -1199,6 +1366,7 @@ test("吹き出しは再描画後も選択でき、引き出し線を維持す�
   assert.equal(zeroCard.querySelector(".score-card-rp").textContent, "RP：0");
   const invalidCard = context.createScoreCard({ ...markers[0].score, point: " " }, null);
   assert.equal(invalidCard.querySelector(".score-card-rp").textContent, "RP：—");
+  assert.equal(invalidCard.style.backgroundColor, "#fff");
   context.showScoreboard(markers, [], new Set());
   assert.equal(board.children[0], card);
   assert.equal(svg.children.length, 2);
@@ -1242,6 +1410,7 @@ test("吹き出しは再描画後も選択でき、引き出し線を維持す�
   markers[0].score.pink = true;
   markers[0].item.event.record.pink = true;
   context.showScoreboard(markers, [], new Set());
+  assert.equal(board.children[0].querySelector(".score-card-pink-tag").textContent, "★ Pink");
   assert.equal(svg.children[0].attrs.stroke, "#e83d87");
   assert.equal(svg.children[0].attrs["stroke-width"], "2.5");
   assert.equal(overlay.children[1].children[0].attrs.stroke, "#e83d87");
@@ -1276,4 +1445,10 @@ test("吹き出しは再描画後も選択でき、引き出し線を維持す�
   assert.equal(prideRank.children[1].children[0].textContent, "150,000");
   assert.match(prideRank.children[1].className, /score-card-pride/);
   assert.equal(pride.children.length, 1);
+  const updatedScore = { ...markers[0].score, pink: false, point: 499 };
+  context.showScoreboard([{ score: updatedScore, item: null }], [], new Set());
+  assert.equal(board.children[0].querySelector(".score-card-rp").textContent, "RP：499");
+  updatedScore.point = 500;
+  context.showScoreboard([{ score: updatedScore, item: null }], [], new Set());
+  assert.equal(board.children[0].querySelector(".score-card-rp").textContent, "RP：500");
 });

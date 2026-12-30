@@ -89,6 +89,10 @@
   .score-card.search, .score-card.search.pink { background: #d7f3df; color: #123d22; border-color: #d21f2b; }
   .score-card.search .score-card-phase { color: #123d22; }
   .score-card.search-match, .score-card.search { border-color: #d21f2b; box-shadow: inset 0 0 0 3px #d21f2b, 0 0 0 2px #d21f2b; }
+  .score-card-pink-tag { flex: 0 0 auto; margin-left: 4px; padding: 1px 4px; border-radius: 3px; background: #a61f5c; color: #fff; font-size: .7em; white-space: nowrap; }
+  .rp-legend { margin-top: 6px; }
+  .rp-gradient { display: inline-block; width: 140px; height: 14px; border: 1px solid #879cab; border-radius: 3px; background: linear-gradient(to right,#fff0a8,#bceac2,#b7dafa,#ccb8ed); }
+  .rp-unknown { padding: 1px 5px; border: 1px solid #879cab; border-radius: 3px; color: #173044; background: #fff; }
   #phase-controls { margin: 8px 0; }
   #phase-controls[open] { width: fit-content; max-width: 100%; padding: 0 10px 6px; background: rgba(255,255,255,0.92); color: #173044; border: 1px solid rgba(148,163,184,0.45); border-radius: 12px; }
   #phase-controls[open] summary { padding-left: 0; border: 0; background: transparent; }
@@ -175,11 +179,12 @@
 </head>
 <body>
 <main>
-  <h1>MATCHING WAVE <small id="waveVersion">MW014</small> <small id="prediction-logic" hidden></small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
+  <h1>MATCHING WAVE <small id="waveVersion">MW015</small> <small id="prediction-logic" hidden></small> <button id="open-help" type="button" class="help-button" aria-label="MATCHING WAVEのヘルプ">？</button></h1>
   <dialog id="help-dialog" aria-labelledby="help-title">
     <h2 id="help-title">MATCHING WAVEのヘルプ</h2>
     <p id="source-note" class="muted">公開データの生成時刻を基準に過去120分以内の更新を使用します。WAVING中は60秒ごとに再取得し、Pauseで表示時刻と自動取得を停止します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。</p>
-    <p class="muted">WAVING中は実時間の1秒につき表示時刻が1秒進みます。時間軸は対数スケールで直近ほど間隔を広く表示します。底面のマーカーのない場所を押すと一時停止・再開できます。同じ秒・同じランクのマーカーは横並びで、中心が時刻を表します。Pink管理対象の星形は通常の円より大きく表示しますが、重なりを避けるため、混雑時はマーカーを小さく表示します。マーカーを選択すると相手の名前を表示します。白いマーカーは公開データのLastUpdateであり、対戦時刻や待機を意味しません。レーン幅は表示範囲（今より前30秒〜先6分）にあるレコード数に比例し、周期による重複は除きます。0件のランクはレーンを表示しません。</p>
+    <p class="muted">WAVING中は実時間の1秒につき表示時刻が1秒進みます。時間軸は対数スケールで直近ほど間隔を広く表示します。底面のマーカーのない場所を押すと一時停止・再開できます。同じ秒・同じランクのマーカーは横並びで、中心が時刻を表します。各相手の現在に最も近い予測マーカーはPhase差が±30秒以内で徐々に拡大してレーンの右側へ寄り、0秒で最大2倍になります。LastUpdateと他の周期のマーカーは対象外です。Pink管理対象の星形は通常の円より大きく表示しますが、重なりを避けるため、混雑時は位置を調整しマーカーを小さく表示します。マーカーを選択すると相手の名前を表示します。白いマーカーは公開データのLastUpdateであり、対戦時刻や待機を意味しません。レーン幅は表示範囲（今より前30秒〜先6分）にあるレコード数に比例し、周期による重複は除きます。0件のランクはレーンを表示しません。</p>
+    <p class="muted">柱の高さと吹き出しの背景はランキング取得時のRPを示します。高さはRP 200で19、2,000で45、20,000以上で80（図の内部ピクセル）を基準とし、0〜200は比例、その後は対数的に変化する仮の表現です。RP不明は柱なし、RP 0も高さ0で、従来の塗りつぶしたマーカーを表示します。柱のある対象は床面と平行な輪郭のみで根元の時刻を示し、輪郭は側面線と同じ色・太さです。Pinkは星柱と吹き出しのPink表示で区別します。吹き出しの背景は、表示中の10枠と検索結果を合わせたRPの最小値から最大値までを連続色で示し、同じ値は同じ色です。全員同値なら中間色、RP不明は白です。表示対象が変わると同じRPでも色が変わります。検索対象は赤枠で示します。</p>
     <button id="close-help" type="button">閉じる</button>
   </dialog>
   <div class="toolbar">
@@ -245,6 +250,12 @@
         <span><i class="dot" style="background:#202020"></i>5周期目以降</span>
         <span><svg class="legend-star" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 1 L12.65 7.25 L19.5 7.5 L14 11.75 L16 18.5 L10 14.5 L4 18.5 L6 11.75 L0.5 7.5 L7.35 7.25 Z" fill="#ffc65b" stroke="#e83d87" stroke-width="1.5"/></svg>Pink管理対象</span>
       </div>
+      <div class="legend rp-legend" aria-label="吹き出し背景色のRP相対値">
+        <span>吹き出しRP（表示中の相対値）</span>
+        <span id="rp-range">RP：—</span>
+        <span class="rp-gradient" role="img" aria-label="最小RPから最大RPまでの色"></span>
+        <span class="rp-unknown">不明</span>
+      </div>
     </section>
 </main>
 <script src="0200_domain.js?cb=35"></script>
@@ -293,6 +304,25 @@ function rankIndex(record) {
   const pride=Number(record.pridePoint), band=BANDS.findIndex(([min,max])=>pride>=min && pride<=max);
   return band<0 ? -1 : 8+band;
 }
+function parseRp(raw) {
+  if (raw===null || raw===undefined || !(typeof raw==="number" || (typeof raw==="string" && raw.trim()!==""))) return null;
+  const value=Number(raw);
+  return Number.isFinite(value) && value>=0 ? value : null;
+}
+function rpBackground(point,min,max) {
+  if (point===null) return "#fff";
+  const colors=[[255,240,168],[188,234,194],[183,218,250],[204,184,237]];
+  const position=(min===max ? .5 : Math.max(0,Math.min(1,(point-min)/(max-min))))*3;
+  const index=Math.min(2,Math.floor(position)), fraction=position-index;
+  const rgb=colors[index].map((value,i)=>Math.round(value+(colors[index+1][i]-value)*fraction));
+  return `rgb(${rgb.join(", ")})`;
+}
+function rpColumnHeight(point) {
+  if (!Number.isFinite(point) || point<=0) return 0;
+  if (point<=200) return point*19/200;
+  if (point<=2000) return 19+26*Math.log10(point/200);
+  return 45+35*Math.min(1,Math.log10(point/2000));
+}
 function prepare(json) {
   const generated=parseJst(json?.generatedAt);
   if (!Number.isFinite(generated) || !Array.isArray(json?.records)) throw new Error("データ生成時刻またはrecordsが不正です。");
@@ -312,7 +342,7 @@ function prepare(json) {
     const validPhase=Number.isFinite(phase?.anchorAtMs) && phase.anchorAtMs>0 &&
       Number.isFinite(phase?.cycleSec) && phase.cycleSec>0 &&
       ["last-update","pink-last-match"].includes(phase?.anchorType);
-    records.push({id:records.length,sourceIndex,rank,update,name,identity:key,
+    records.push({id:records.length,sourceIndex,rank,update,name,identity:key,point:parseRp(record.point),
       phase:validPhase ? phase : null,pink:phase?.pink===true,recordOnly:record.__recordOnly===true});
   }
   const identityRecords=new Map(records.filter(record=>record.identity && identityCounts.get(record.identity)===1)
@@ -362,14 +392,85 @@ function marker(x,y,radius,color,highlight,pink) {
   ctx.lineWidth=strokeWidth;
   ctx.stroke();
 }
+function setColumnStroke(pink) {
+  ctx.globalAlpha=pink?.3:.55;
+  ctx.strokeStyle=pink?"#ba286b":"#355c73";
+  ctx.lineWidth=1;
+}
+function columnBody(x,y,radius,height,color,pink) {
+  if (height<=0 || radius<=0) return;
+  const top=y-height, depth=.48;
+  ctx.save();
+  ctx.fillStyle=pink ? "#e74e90" : color;
+  ctx.globalAlpha=.37;
+  ctx.beginPath();
+  if (pink) {
+    const upper=Array.from({length:10},(_,i)=>{
+      const angle=-Math.PI/2+i*Math.PI/5, size=radius*(i%2?.5:1);
+      return [x+Math.cos(angle)*size,top+Math.sin(angle)*size*depth];
+    });
+    for (let i=0;i<upper.length;i++) {
+      const a=upper[i], b=upper[(i+1)%upper.length];
+      ctx.moveTo(a[0],a[1]);
+      if (b[0]>=a[0]) {
+        ctx.lineTo(b[0],b[1]); ctx.lineTo(b[0],b[1]+height); ctx.lineTo(a[0],a[1]+height);
+      } else {
+        ctx.lineTo(a[0],a[1]+height); ctx.lineTo(b[0],b[1]+height); ctx.lineTo(b[0],b[1]);
+      }
+      ctx.closePath();
+    }
+    ctx.fill();
+    setColumnStroke(true);
+    for (let i=0;i<upper.length;i+=2) {
+      ctx.beginPath(); ctx.moveTo(upper[i][0],upper[i][1]); ctx.lineTo(upper[i][0],upper[i][1]+height); ctx.stroke();
+    }
+  } else {
+    ctx.moveTo(x-radius,top); ctx.lineTo(x-radius,y);
+    ctx.bezierCurveTo(x-radius,y+radius*depth*1.35,x+radius,y+radius*depth*1.35,x+radius,y);
+    ctx.lineTo(x+radius,top);
+    ctx.bezierCurveTo(x+radius,top+radius*depth*1.35,x-radius,top+radius*depth*1.35,x-radius,top);
+    ctx.closePath(); ctx.fill();
+    setColumnStroke(false); ctx.stroke();
+  }
+  ctx.restore();
+}
+function columnBase(x,y,radius,height,color,highlight,pink) {
+  if (height<=0) { marker(x,y,radius,color,highlight,pink); return; }
+  if (radius<=0) return;
+  ctx.save(); setColumnStroke(pink); ctx.beginPath();
+  if (pink) {
+    for (let i=0;i<10;i++) {
+      const angle=-Math.PI/2+i*Math.PI/5, size=radius*(i%2?.5:1);
+      const px=x+Math.cos(angle)*size, py=y+Math.sin(angle)*size*.48;
+      if (i===0) ctx.moveTo(px,py); else ctx.lineTo(px,py);
+    }
+    ctx.closePath();
+  } else ctx.ellipse(x,y,radius,radius*.48,0,0,Math.PI*2);
+  ctx.stroke(); ctx.restore();
+}
+function columnTop(x,y,radius,height,color,highlight,pink) {
+  if (height<=0 || radius<=0) return;
+  ctx.save(); ctx.translate(x,y-height); ctx.scale(1,.48);
+  marker(0,0,radius,color,highlight,pink);
+  ctx.restore();
+}
+function phasePosition(phase,now) {
+  const elapsed=now-phase?.anchorAtMs/1000;
+  if (!phase || !Number.isFinite(phase.anchorAtMs) || phase.anchorAtMs<=0 ||
+      !Number.isFinite(elapsed) || elapsed<0 || !Number.isFinite(phase.cycleSec) || phase.cycleSec<=0) return null;
+  const cycle=Math.max(1,Math.round(elapsed/phase.cycleSec));
+  return {cycle,offset:Math.round(elapsed-cycle*phase.cycleSec)};
+}
 function layoutMarkers(groups,boundaries,now) {
   const rows=RANKS.map(()=>[]), markers=[];
   for (const group of groups) {
     const midpoint=(boundaries[group.rank]+boundaries[group.rank+1])/2;
     const base=projection(midpoint,group.time-now);
     for (const event of group.events) {
-      const size=event.record.pink ? 1.8 : 1;
-      const item={group,event,y:base.y,scale:base.scale,size,ry:Math.max(3,9*base.scale)*size};
+      const position=phasePosition(event.record.phase,now);
+      const proximity=position && event.cycle===position.cycle ? Math.max(0,1-Math.abs(position.offset)/30) : 0;
+      const size=(event.record.pink ? 1.8 : 1)*(1+proximity);
+      const item={group,event,y:base.y,scale:base.scale,size,proximity,ry:Math.max(3,9*base.scale)*size};
       rows[group.rank].push(item); markers.push(item);
     }
   }
@@ -379,12 +480,23 @@ function layoutMarkers(groups,boundaries,now) {
     for (const item of row) {
       let slot=ends.findIndex(end=>end<item.y-item.ry);
       if (slot<0) { slot=ends.length; ends.push(0); }
-      item.slot=slot; ends[slot]=item.y+item.ry;
+      ends[slot]=item.y+item.ry;
     }
+    const slotCount=ends.length;
+    ends.fill(-Infinity);
     for (const item of row) {
-      const left=boundaries[rank], right=boundaries[rank+1], lane=left+(right-left)*(item.slot+.5)/ends.length;
-      item.x=projection(lane,item.group.time-now).x;
-      item.rx=Math.min(32*item.scale*item.size,PLANE_WIDTH*(right-left)*item.scale*.45/ends.length);
+      const target=item.proximity*(slotCount-1);
+      let slot=-1, distance=Infinity;
+      for (let i=0;i<slotCount;i++) {
+        const d=Math.abs(i-target);
+        if (ends[i]<item.y-item.ry && d<distance) { slot=i; distance=d; }
+      }
+      ends[slot]=item.y+item.ry;
+      const left=boundaries[rank], right=boundaries[rank+1], lane=left+(right-left)*(slot+.5)/slotCount;
+      const width=PLANE_WIDTH*(right-left)*item.scale/slotCount;
+      item.rx=Math.min(32*item.scale*item.size,width*.45);
+      item.x=projection(lane,item.group.time-now).x+
+        item.proximity*Math.max(0,width/2-Math.min(item.rx,item.ry));
     }
   }
   const byY=[...markers].sort((a,b)=>a.y-b.y);
@@ -682,6 +794,8 @@ function createScoreCard(score,item,isSearch=false,searchMatch=false) {
     const nameRow=document.createElement("span"), name=document.createElement("span"), rp=document.createElement("span"), area=document.createElement("span");
     const shop=document.createElement("span"), phase=document.createElement("span");
     card.className=`score-card${isSearch?" search":selectionMode==="predicted"?" predicted":""}${score.pink?" pink":""}${searchMatch?" search-match":""}`;
+    const point=parseRp(score.point);
+    card.style.backgroundColor="#fff";
     card.type="button";
     card.disabled=!score.unique;
     card.waveIdentity=score.unique ? score.identity : null;
@@ -735,11 +849,7 @@ function createScoreCard(score,item,isSearch=false,searchMatch=false) {
     name.textContent=score.name || "名前不明";
     nameRow.className="score-card-name-row";
     rp.className="score-card-rp";
-    const rawPoint=score.point;
-    const point=rawPoint!==null && rawPoint!==undefined &&
-      (typeof rawPoint==="number" || (typeof rawPoint==="string" && rawPoint.trim()!==""))
-      ? Number(rawPoint) : NaN;
-    rp.textContent=Number.isFinite(point) && point>=0 ? `RP：${point.toLocaleString("ja-JP")}` : "RP：—";
+    rp.textContent=point!==null ? `RP：${point.toLocaleString("ja-JP")}` : "RP：—";
     rp.title=rp.textContent;
     nameRow.append(name,rp);
     area.className="score-card-area";
@@ -751,7 +861,13 @@ function createScoreCard(score,item,isSearch=false,searchMatch=false) {
     if (searchMatch) card.title=`${card.title ? `${card.title} ` : ""}検索結果に一致`;
     phase.className="score-card-phase";
     phase.textContent="Ph：不明";
-    heading.append(number,rank,phase);
+    heading.append(number,rank);
+    if (score.pink) {
+      const pink=document.createElement("span");
+      pink.className="score-card-pink-tag"; pink.textContent="★ Pink";
+      heading.append(pink);
+    }
+    heading.append(phase);
     info.append(heading,nameRow,area,shop);
     card.append(info);
     return card;
@@ -771,7 +887,7 @@ function showSearchResults(markers,highlights) {
     const item=nearest.get(score.sourceIndex)?.item;
     return item ? [{score,item}] : [];
   }) : [];
-  const signature=JSON.stringify(matches.map(({score})=>score.token));
+  const signature=JSON.stringify(matches.map(({score})=>[score.token,score.point,score.pink]));
   if (signature!==searchCardsSignature) {
     board.replaceChildren(...matches.map(({score,item})=>createScoreCard(score,item,true)));
     searchCardsSignature=signature;
@@ -785,6 +901,27 @@ function showSearchResults(markers,highlights) {
   }
   return matches;
 }
+function updateRpColors(scoreMarkers,searchMarkers) {
+  const entries=[];
+  const add=(id,markers)=>{
+    const board=$(id);
+    if (!board.hidden) markers.forEach(({score},i)=>entries.push({card:board.children[i],point:parseRp(score.point)}));
+  };
+  add("scoreboard",scoreMarkers);
+  add("search-results",searchMarkers);
+  let min=Infinity, max=-Infinity;
+  for (const {point} of entries) if (point!==null) {
+    min=Math.min(min,point); max=Math.max(max,point);
+  }
+  const label=!Number.isFinite(min) ? "RP：—" : min===max ?
+    `RP：${min.toLocaleString("ja-JP")}（同値）` :
+    `RP：${min.toLocaleString("ja-JP")} → ${max.toLocaleString("ja-JP")}`;
+  if ($("rp-range").textContent!==label) $("rp-range").textContent=label;
+  for (const {card,point} of entries) {
+    const color=rpBackground(point,min,max);
+    if (card.style.backgroundColor!==color) card.style.backgroundColor=color;
+  }
+}
 function showScoreboard(scoreMarkers,searchMarkers,highlights,before=null) {
   const board=$("scoreboard"), connectors=$("score-connectors"), chart=$("score-chart");
   board.hidden=!viewerLinked || scoreMarkers.length===0;
@@ -792,7 +929,7 @@ function showScoreboard(scoreMarkers,searchMarkers,highlights,before=null) {
     board.replaceChildren();
     scoreCardsSignature="";
   } else {
-    const signature=JSON.stringify([selectionMode,scoreMarkers.map(({score,item})=>[score.token,!!item,score.pink,highlights.has(score.identity)])]);
+    const signature=JSON.stringify([selectionMode,scoreMarkers.map(({score,item})=>[score.token,!!item,score.pink,score.point,highlights.has(score.identity)])]);
     if (signature!==scoreCardsSignature) {
       board.replaceChildren(...scoreMarkers.map(({score,item})=>createScoreCard(score,item,false,highlights.has(score.identity))));
       scoreCardsSignature=signature;
@@ -801,14 +938,12 @@ function showScoreboard(scoreMarkers,searchMarkers,highlights,before=null) {
   }
   const cards=[...board.children];
   const updatePhase=(card,record,score)=>{
-    const phase=score?.wavePhase ?? record?.phase, elapsed=current-phase?.anchorAtMs/1000;
+    const phase=score?.wavePhase ?? record?.phase;
+    const position=score?.wavePhase && !["last-update","pink-last-match"].includes(phase.anchorType) ?
+      null : phasePosition(phase,current);
     let label="Ph：不明";
-    if (phase && (!score?.wavePhase || ["last-update","pink-last-match"].includes(phase.anchorType)) &&
-        Number.isFinite(phase.anchorAtMs) && phase.anchorAtMs>0 &&
-        Number.isFinite(elapsed) && elapsed>=0 && Number.isFinite(phase.cycleSec) && phase.cycleSec>0) {
-      const nearest=Math.max(1,Math.round(elapsed/phase.cycleSec));
-      const offset=Math.round(elapsed-nearest*phase.cycleSec);
-      label=`Ph：${nearest} ${offset>=0?"＋":"－"}${Math.abs(offset)}秒`;
+    if (position) {
+      label=`Ph：${position.cycle} ${position.offset>=0?"＋":"－"}${Math.abs(position.offset)}秒`;
     }
     const element=card.querySelector(".score-card-phase");
     if (element.textContent!==label) element.textContent=label;
@@ -992,16 +1127,26 @@ function draw() {
   const before=viewerLinked && running && active && !motionPreference?.matches ? captureCardPositions() : null;
   const searchMarkers=showSearchResults(markers,highlights);
   showScoreboard(scoreMarkers,searchMarkers,highlights,before);
+  updateRpColors(scoreMarkers,searchMarkers);
   let selectedMarker=null;
-  for (const item of markers) {
+  const rendered=markers.map(item=>{
     const {group,event,x,y,rx,ry}=item;
     const highlight=selected && selected.rank===group.rank && selected.time===group.time &&
       (selected.recordId===null || (selected.recordId===event.record.id && selected.cycle===event.cycle));
     const radius=Math.max(0,Math.min(rx,ry,x,canvas.width-x,y,canvas.height-y));
-    const pink=event.record.pink;
-    marker(x,y,radius,cycleColor(event.cycle),highlight,pink);
+    return {item,highlight,radius,height:rpColumnHeight(event.record.point)};
+  }).sort((a,b)=>a.item.y-b.item.y);
+  for (const {item,radius,height} of rendered) {
+    columnBody(item.x,item.y,radius,height,cycleColor(item.event.cycle),item.event.record.pink);
+  }
+  for (const {item,highlight,radius,height} of rendered) {
+    columnTop(item.x,item.y,radius,height,cycleColor(item.event.cycle),highlight,item.event.record.pink);
+  }
+  for (const {item,highlight,radius,height} of rendered) {
+    const {group,event,x,y}=item;
+    columnBase(x,y,radius,height,cycleColor(event.cycle),highlight,event.record.pink);
     if (highlight && selected.recordId!==null) selectedMarker=item;
-    hitboxes.push({x,y,radius:radius+2,group,event});
+    hitboxes.push({x,y,topY:y-height,radius:radius+2,group,event});
   }
   for (let r=0;r<RANKS.length;r++) {
     if (!counts[r]) continue;
@@ -1273,7 +1418,7 @@ if (viewerLinked) {
   $("status").textContent="▶ WAVINGで図を表示します。";
   $("viewer-status").hidden=false;
   $("viewer-status").textContent="WAVINGで候補評価を開始します。";
-  $("source-note").textContent="Viewerと同じ公開データ・記録由来候補と採点を使用します。RELOADはViewerのデータを更新します。AUTOはViewerと共通のデータ自動反映設定で、WAVING／Pauseとは別です。初期表示は予測10枠で、スコア順にも切り替えられます。WAVING中はViewerに切り替えても候補を定期評価し、Pauseで停止します。検索結果が表示中の10人に含まれる場合は赤い太枠で強調します。それ以外は波内の相手を緑色の吹き出しに赤い枠で表示します。検索対象のマーカーには白縁の太い線を引きます。線は通常の検索対象なら赤、Pink管理対象ならPinkです。吹き出しの周期数とPhaseズレは表示時刻から最も近い1周期目以降の予測に対応し、＋は経過、－は到来前です。基点・周期が不明な場合は不明と表示します。予測は1～4周期目をそれぞれ色分けし、5周期目以降は黒で表示します。Pink管理対象は星形にし、塗りをLastUpdateまたは周期の色、引き出し線をPinkにします。同名・同店舗で一意に照合できない場合は別々に表示します。Phaseの手動補正は端末に保存され、反映ボタンで反映済み補正に加わります。学習値に戻すボタンは反映済み・未反映の手動補正を消し、自動学習値に戻します。Recorder内では吹き出しを押すと対戦情報に反映します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。";
+  $("source-note").textContent="Viewerと同じ公開データ・記録由来候補と採点を使用します。RELOADはViewerのデータを更新します。AUTOはViewerと共通のデータ自動反映設定で、WAVING／Pauseとは別です。初期表示は予測10枠で、スコア順にも切り替えられます。WAVING中はViewerに切り替えても候補を定期評価し、Pauseで停止します。検索結果が表示中の10人に含まれる場合は赤い太枠で強調します。それ以外は波内の相手をRP色の吹き出しに赤い枠で表示します。検索対象のマーカーには白縁の太い線を引きます。線は通常の検索対象なら赤、Pink管理対象ならPinkです。吹き出しの周期数とPhaseズレは表示時刻から最も近い1周期目以降の予測に対応し、＋は経過、－は到来前です。基点・周期が不明な場合は不明と表示します。予測は1～4周期目をそれぞれ色分けし、5周期目以降は黒で表示します。Pink管理対象は星形にし、塗りをLastUpdateまたは周期の色、引き出し線をPinkにします。同名・同店舗で一意に照合できない場合は別々に表示します。Phaseの手動補正は端末に保存され、反映ボタンで反映済み補正に加わります。学習値に戻すボタンは反映済み・未反映の手動補正を消し、自動学習値に戻します。Recorder内では吹き出しを押すと対戦情報に反映します。周期の予測は継続プレーを仮定したもので、実際の待機人数ではありません。";
   $("source-note").textContent+=" 吹き出しのRPはランキング取得時の値です。取得できない場合は—と表示し、記録のランクと異なる場合などは予測のRP補正に使用しません。";
   window.acceptViewerSnapshot=({dataset,scores,message})=>{
     if (!running || !active) return false;
@@ -1304,10 +1449,14 @@ function wavePlaneContains(x,y) {
 canvas.addEventListener("click",event=>{
   const rect=canvas.getBoundingClientRect(), x=(event.clientX-rect.left)*canvas.width/rect.width, y=(event.clientY-rect.top)*canvas.height/rect.height;
   const hit=hitboxes.reduce((best,p)=>{
-    const distance=((x-p.x)/p.radius)**2+((y-p.y)/p.radius)**2;
+    const dx=((x-p.x)/p.radius)**2;
+    const distance=Math.min(dx+((y-p.y)/p.radius)**2,
+      Number.isFinite(p.topY) ? dx+((y-p.topY)/p.radius)**2 : Infinity);
     return distance<=1 && (!best || distance<best.distance) ? {group:p.group,event:p.event,distance} : best;
   },null);
-  if (hit) choose(hit.group,hit.event);
+  const body=hit ? null : [...hitboxes].reverse().find(p=>Number.isFinite(p.topY) && p.topY<p.y &&
+    y>=p.topY && y<=p.y && Math.abs(x-p.x)<=p.radius);
+  if (hit || body) choose((hit || body).group,(hit || body).event);
   else if (state && wavePlaneContains(x,y)) $("toggle").click();
 });
 window.addEventListener("resize",draw);
