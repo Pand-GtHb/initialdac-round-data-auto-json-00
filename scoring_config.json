@@ -1,13 +1,13 @@
 {
   "meta": {
     "schemaVersion": 1,
-    "version": "scoring_config_v48_ramp",
+    "version": "scoring_config_v49_ramp",
     "parameterNotes": {
-      "predictionLogic": "RAMP v1.1。候補中の同一rankKey・RP有効4人以上について同点をmidrankとして下位からの分位を計算し、R6/R7では0.5以上を1.2倍。R7は評価時刻前120秒以内のYellowも1.2倍。倍率は通常・cross・wildcardに適用。旧CMP v1.0を同候補・同枠で独立再選出しログ保存。対戦AREA補正もCMP比較では除外する。",
+      "predictionLogic": "RAMP v1.2。v1.1のRP・更新直後補正を維持し、R7の10候補にPRIDE A・Bがいない場合、有効なLastUpdateを持ちPhase差60秒以内の同帯候補から通常スコア最大1人を上位通常枠の最下位と入れ替える。cross・wildcardはそのまま。prideBandRescueEnabled=falseでv1.1に戻す。v1.1の同一評価の候補をrampComparisonに、従来のCMP v1.0をcmpComparisonに記録。",
       "threeGroup": "threeGroupEnabled=trueのR6/R7は同格非拡張3群。R6下R1～R5/同R6/上R7・R8へ4/2/2枠、PRIDEは通常群外。R7下R1～R6/同R7/上R8・PRIDEへ3/1/4枠。群内は既存slotScore順、R7上位だけthreeGroupDiversityGapThreshold=0.12で未選出帯への機会を設ける。R8も別帯。固定帯保証なし。容量不足は通常対象群の残候補からスコア順補充。cross1/wild1は全pool対象を維持。R6/R7は人口枠移動・R6 PRIDE通常credit増枠を適用しない。R8以下その他自ランクは従来方式・8%帯多様性を維持。設定省略時はthreeGroupEnabled=falseで旧方式。ログslotBucket/slotRankは3群方式のとき群名/群内順位、PRIDE除外はoutside-normal/null。ランクはrankKeyで保持し、AREA集計のランク区分は変更しない。",
       "validation": "schemaVersion=1。未指定項目は既定値で補完し、型・範囲・枠数合計10・未定義の設定名を読込時に検証。不正設定は通知して読込を中断する。",
       "effectiveValues": "予測ログのscoringConfigSnapshotにversionと既定値補完後の設定を保存。phase.yellow.weightはyellowMaxWeight適用後、recentMatch.weightは無効時0を記録。",
-      "slots": "normal・crossBucket・wildcardは非負の整数で合計10。Pink表示上限は撤廃し、選出後の差し替えは行わない。",
+      "slots": "normal・crossBucket・wildcardは非負の整数で合計10。Pink表示上限は撤廃。RAMP v1.2の帯不足救済では上位通常枠のみ最大1人を差し替える。",
       "recentMatch": "直近AREA加点と旧当日相対AREA加点は無効。基本AREA加点は維持し、当日対戦AREA傾向はbattleHistoryで別途反映する。recentMatchのweight・maxWeight・windowSizeは診断用に保持。",
       "battleHistory": "午前4時区切りの当日・評価時以前の保存済み対戦を使用。相手を一意に識別できない記録も、有効な対戦AREAがあれば対戦件数として数える。時刻不明は対戦日の午前0時として日付境界を判定する。候補の直近実対戦AREAを優先し、不明なら所属AREAを使う。倍率は1+weight×同AREA件数/(全有効AREA件数+smoothingCount)。履歴・AREA不明は倍率1。基本AREA倍率と掛け合わせ通常枠とcross枠に適用し、wildcardの全体スコアは変更しない。weight=0.10は検証用の暫定値。",
       "phase": "YellowはyellowNoDecayThroughCycleCount=2により完了0～2周期の減衰倍率を1とする。完了3周期以上はexp(-yellowLambda×完了周期数)でyellowLambda=0.06を維持し、完了周期数から2を引かない。3周期の倍率は約0.835。設定省略時は0（従来の周期減衰）として過去設定と互換を保つ。Pinkは周期減衰0.03を維持。誤差幅は双方90秒、採点重みは双方0.55。採点・表示・判定は同じ減衰を使用。採点倍率は1-weight×(1-finalPhaseScore)でphaseTrustは乗算しない。phaseTrustは周期学習の診断値。周期学習・起点・cooldownは維持。yellowMaxWeightはYellow重み上限。yellow.weight・pink.weight省略時はphase.weightを使用。yellow.maxSampleAgeSecはYellow学習サンプルの最大経過秒数。",
@@ -42,6 +42,7 @@
     "slotAllocation": {
       "threeGroupEnabled": true,
       "threeGroupDiversityGapThreshold": 0.12,
+      "prideBandRescueEnabled": true,
       "r6PridePopulationThreshold": 0.4,
       "prideBandPriorExponent": 0.5,
       "prideBandDiversityGapThreshold": 0.08,

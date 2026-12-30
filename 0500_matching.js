@@ -13,8 +13,15 @@
   const mapRankKeyToTierKey = ViewerDomain.mapRankKeyToTierKey || (k => k?.startsWith?.("P_") ? "PRIDE" : k);
   const R6_PRIDE_FREQUENCY_STORAGE_KEY = ViewerPersistence.R6_PRIDE_FREQUENCY_STORAGE_KEY || "viewer_r6_pride_frequency_ledger";
   const LOG_STORAGE_LIMITS = ViewerPersistence.LOG_STORAGE_LIMITS || { copyEvents: 50 };
-  const MATCHING_SCRIPT_VERSION = "matching-policy-v17-area-samples";
-  const PREDICTION_LOGIC = Object.freeze({ name: "RAMP", version: "1.1" });
+  const MATCHING_SCRIPT_VERSION = "matching-policy-v18-pride-rescue";
+  const PREDICTION_LOGIC = Object.freeze({ name: "RAMP", version: "1.2" });
+  const LEGACY_PREDICTION_LOGIC = Object.freeze({ name: "RAMP", version: "1.1" });
+
+  function getPredictionLogic(config) {
+    if (!config) return null;
+    return config.candidateSelection?.slotAllocation?.prideBandRescueEnabled
+      ? PREDICTION_LOGIC : LEGACY_PREDICTION_LOGIC;
+  }
 
   const HISTORICAL_RELIABILITY_K = 100;
   const HISTORICAL_CANDIDATE_COUNT_ALPHA = 0.35;
@@ -83,6 +90,7 @@
         slotAllocation: {
           threeGroupEnabled: false,
           threeGroupDiversityGapThreshold: 0.12,
+          prideBandRescueEnabled: false,
           prideBandPriorExponent: DEFAULT_PRIDE_BAND_PRIOR_EXPONENT,
           prideBandDiversityGapThreshold: DEFAULT_PRIDE_BAND_DIVERSITY_GAP_THRESHOLD,
           r6PridePopulationThreshold: R6_PRIDE_POPULATION_THRESHOLD,
@@ -1770,6 +1778,30 @@
       .slice(0, Math.max(0, Math.floor(Number(slotCount) || 0)));
   }
 
+  function selectPrideBandRescue(candidates, normal, cross, wildcard, viewerTier) {
+    const selected = [...normal, ...cross, ...wildcard];
+    if (viewerTier !== "R7" || selected.length !== 10 ||
+        selected.some(p => p.__rankKey === "P_A" || p.__rankKey === "P_B")) return null;
+    const higher = normal.filter(p => p.__slotBucket === "higher");
+    if (!higher.length) return null;
+    const eligible = candidates.filter(p => {
+      const d = p.__detail;
+      return (p.__rankKey === "P_A" || p.__rankKey === "P_B") &&
+        d && !d.isPinkManaged && d.phaseAnchorType === "last-update" &&
+        Number.isFinite(d.lastUpdateAgeSec) && d.lastUpdateAgeSec >= 0 &&
+        Number.isFinite(d.cycleSec) && d.cycleSec > 0 &&
+        Number.isFinite(d.phaseScore) && d.phaseScore > 0 &&
+        Number.isFinite(d.phaseError) && d.phaseError >= 0 && d.phaseError <= 60 &&
+        Number.isFinite(p.__slotScore) && p.__slotScore > 0;
+    }).sort((a, b) => getCandidateSlotScore(b) - getCandidateSlotScore(a) ||
+      getCandidateSelectionScore(b) - getCandidateSelectionScore(a));
+    if (!eligible.length) return null;
+    const victim = [...higher].sort((a, b) =>
+      getCandidateSlotScore(a) - getCandidateSlotScore(b) ||
+      getCandidateSelectionScore(a) - getCandidateSelectionScore(b))[0];
+    return { candidate: eligible[0], victim };
+  }
+
   // Retained for replaying historical logs only; live selection has no Pink cap.
   function applyPinkManagedSlotCap(selected, rankedByScore, maxPinkManagedSlots) {
     if (!Number.isFinite(maxPinkManagedSlots) || maxPinkManagedSlots < 0) {
@@ -2447,6 +2479,8 @@
   const ViewerMatching = {
     MATCHING_SCRIPT_VERSION,
     PREDICTION_LOGIC,
+    LEGACY_PREDICTION_LOGIC,
+    getPredictionLogic,
     applyRampScores,
     SCORING_POLICY_COMPARISONS,
     PHASE_TIMING_COMPARISONS,
@@ -2509,6 +2543,7 @@
     assignCandidateCrossBucketRanks,
     selectCrossBucketCandidates,
     selectWildcardCandidates,
+    selectPrideBandRescue,
     applyPinkManagedSlotCap,
     buildShadowCandidateComparison,
     buildShadowCandidateComparisons,

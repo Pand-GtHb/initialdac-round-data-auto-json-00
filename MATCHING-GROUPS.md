@@ -2,7 +2,7 @@
 
 ## 予測方式
 
-予測方式は **RAMP v1.1**。選抜可能候補の同じランク帯（ルビーは星別、PRIDEは帯別）でRPのmidrank分位を求め、RPが有効な候補が4人以上の場合、自R6・R7では分位0.5以上に1.2倍する。自R7ではさらに評価時刻の直前120秒以内に更新されたYellowを1.2倍する。RP不明・ランク不一致や候補不足ではRP補正を行わず、Pinkには更新直後補正を行わない。通常・cross・wildcardのスコアに適用する。下記の当日対戦AREA補正も併用している。v1.1では相手を一意に識別できない保存済み対戦も、対戦AREAの集計に含める。
+予測方式は **RAMP v1.2**。v1.1の採点を維持し、下記のR7上位群の帯不足救済を追加する。選抜可能候補の同じランク帯（ルビーは星別、PRIDEは帯別）でRPのmidrank分位を求め、RPが有効な候補が4人以上の場合、自R6・R7では分位0.5以上に1.2倍する。自R7ではさらに評価時刻の直前120秒以内に更新されたYellowを1.2倍する。RP不明・ランク不一致や候補不足ではRP補正を行わず、Pinkには更新直後補正を行わない。通常・cross・wildcardのスコアに適用する。下記の当日対戦AREA補正も併用している。相手を一意に識別できない保存済み対戦も、対戦AREAの集計に含める。
 
 MWのタイトルにはViewerが使用する方式名と版を表示する。候補・検索の吹き出しにはランキングのRPを表示し、取得できない場合は `RP：—` とする。表示されたRPがランク不一致などにより補正に使われない場合もある。
 
@@ -20,6 +20,10 @@ Viewerの画面上の版はVAAから開始し、更新時はVAB、VAC、…、VA
 R6のPRIDEは通常群外。人口補正・PRIDE通常credit増枠はR6/R7の3群方式では適用しない。cross1とwildcard1は従来どおり全候補から選ぶため、PRIDEを完全遮断するものではない。自R8その他は従来方式を維持する。
 
 群内は既存の通常枠スコア順。R7上位だけ、同じ帯の2人目以降に対して未選出帯の最上位候補との相対スコア差が12%以内なら一旦見送る。R8も独立帯として扱う。帯ごとの固定保証・人数上限ではなく、不足はスコア順補充。群の候補不足も通常対象群全体の残候補から補充し、R6のPRIDEは補充対象に含めない。
+
+R7では、v1.1の10候補にPRIDE A・Bがどちらもおらず、有効なLastUpdateとPhase差60秒以内の選抜可能なA・B候補があるとき、通常枠スコアが最も高い候補1人を上位通常枠の最下位と入れ替える。LastUpdateが未来・Phase不明・Pinkの候補は対象外。スコア同点時は全体スコア、さらに同点なら候補順を用いる。上位通常枠がない、または候補が10人に満たない場合は入れ替えない。残り9人とcross・wildcardはそのままで、下位・同位の選出は変更しない。
+
+候補イベントとMW送信時スナップショットの`rampComparison`には、同じ候補・評価時刻・スコアから選んだ変更前のRAMP v1.1候補と入れ替えの有無を保存する。これは実表示ではなく反事実で、従来のCMP v1.0とは異なる。`scoring_config.json`の`candidateSelection.slotAllocation.prideBandRescueEnabled`を`false`にして再読込するとv1.1に戻り、方式表示・新規ログもv1.1となる。省略時は旧設定との互換のため`false`。過去ログは書き換えない。条件は少数の事後データに基づく暫定案であり、的中改善を保証しない。
 
 時間フィルターの初期値は1時間。Viewerデータは時間・ランク条件で絞り、記録アプリの当日保存済み対戦は両条件にかかわらず候補人口に含める。群内の競争が残るため、下位群内の各ランクを必ず選ぶ仕様ではない。
 
@@ -57,7 +61,7 @@ Pinkは保存済み記録の同じ名前・所属店の連続対戦時刻から�
 
 ViewerのMATCHINGではNOW／5／10／15秒後の予測時刻を選択できる。画面ログの候補生成行は「候補生成」で始まり、通常は緑、警告は黄、エラーは赤で表示する。
 
-ログschemaは`slot_area_v31_versions`、分析script版は`analysis-v31-component-versions`。新規イベントと分析JSONに`predictionLogic`（方式名・版）と`componentVersions`（`viewer`・`matchingWave`・`recorder`の表示版）を記録する。未読込のMWや未接続・旧版のRecorderなど、確認できない版はnullとし、過去イベントを書き換えない。分析JSONの先頭は出力時の版、各イベントは記録時の版を示す。コピーでは新しいコピー履歴を作らず、旧コピー履歴からのYellowの起動時シードは保存済み対戦による学習を開始する前に限り互換性のため保持する。記録アプリへの送信は端末内の`events`に、開始の`pending`と結果の`success / error / disconnected / timeout`を同じ`requestId`で記録し、分析JSONの`recordSendEvents`に出力する。通信や履歴保存の失敗は画面ログに通知する。送信履歴には相手名・所属店舗が含まれ、サーバーへ自動送信しない。PinkのPhase起点は当日の保存済み実対戦の最新日時で、分析ログでは`pink-last-match`と記録する。3群方式では`slotPlan`に`selectionPolicy: three-group`と自ランクを記録する。`slotBucket`は`lower / same / higher`、`slotRank`は群内スコア順位。通常群外は`outside-normal`、順位はnull。元の相手ランクは`rankKey`に保持する。AREA人口集計は従来のランク区分。ポップアップの枠内順位・全候補・再浮上比較も群内基準を使う。
+ログschemaは`slot_area_v32_ramp`、分析script版は`analysis-v32-ramp-comparison`。新規イベントと分析JSONに`predictionLogic`（方式名・版）と`componentVersions`（`viewer`・`matchingWave`・`recorder`の表示版）を記録する。未読込のMWや未接続・旧版のRecorderなど、確認できない版はnullとし、過去イベントを書き換えない。分析JSONの先頭は出力時の版、各イベントは記録時の版を示す。コピーでは新しいコピー履歴を作らず、旧コピー履歴からのYellowの起動時シードは保存済み対戦による学習を開始する前に限り互換性のため保持する。記録アプリへの送信は端末内の`events`に、開始の`pending`と結果の`success / error / disconnected / timeout`を同じ`requestId`で記録し、分析JSONの`recordSendEvents`に出力する。通信や履歴保存の失敗は画面ログに通知する。送信履歴には相手名・所属店舗が含まれ、サーバーへ自動送信しない。PinkのPhase起点は当日の保存済み実対戦の最新日時で、分析ログでは`pink-last-match`と記録する。3群方式では`slotPlan`に`selectionPolicy: three-group`と自ランクを記録する。`slotBucket`は`lower / same / higher`、`slotRank`は群内スコア順位。通常群外は`outside-normal`、順位はnull。元の相手ランクは`rankKey`に保持する。AREA人口集計は従来のランク区分。ポップアップの枠内順位・全候補・再浮上比較も群内基準を使う。
 
 設定`threeGroupEnabled`省略時は旧方式。3群は通常8枠専用。`threeGroupDiversityGapThreshold`はR7上位用で、その他自ランクの既存PRIDE帯閾値とは別。
 

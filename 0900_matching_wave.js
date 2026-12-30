@@ -115,6 +115,8 @@
     if (!visible || !intersecting || document.hidden) return;
     const graph = frame.contentWindow;
     if (typeof graph?.acceptViewerSnapshot !== "function") return;
+    graph.setWavePredictionLogic?.(evaluation?.matchingContext.predictionLogic ??
+      window.ViewerMatching.getPredictionLogic(state.scoringConfig));
     graph.setWavePhaseInfo?.(app.getManualPhaseInfo());
     if (!running || !evaluation) return;
     const search = state.searchText || "";
@@ -185,7 +187,7 @@
     visible = mode === "wave";
     panel.hidden = !visible;
     document.body.classList.toggle("wave-active", visible);
-    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW015";
+    if (visible && !frame.hasAttribute("src")) frame.src = "./matching-wave.html?source=viewer&v=MW016";
     updateVisibility();
   };
   window.setMatchingWaveTheme = theme => {
@@ -308,7 +310,7 @@
     });
     resizeObserver.observe(body);
     window.setMatchingWaveTheme(window.recordTheme || "light");
-    frame.contentWindow?.setWavePredictionLogic?.(window.ViewerMatching.PREDICTION_LOGIC);
+    frame.contentWindow?.setWavePredictionLogic?.(window.ViewerMatching.getPredictionLogic(state.scoringConfig));
     frame.contentWindow?.setWavePhaseInfo?.(app.getManualPhaseInfo());
     syncReloadState();
     syncLogState();

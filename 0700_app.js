@@ -94,7 +94,8 @@
 
   const {
     MATCHING_SCRIPT_VERSION,
-    PREDICTION_LOGIC,
+    LEGACY_PREDICTION_LOGIC,
+    getPredictionLogic,
     applyRampScores,
     resolveScoringConfig,
     getScoringConfigSnapshot,
@@ -120,6 +121,7 @@
     assignCandidateCrossBucketRanks,
     selectCrossBucketCandidates,
     selectWildcardCandidates,
+    selectPrideBandRescue,
     buildShadowCandidateComparison,
     buildShadowCandidateComparisons,
     buildCandidateResurfacingDiagnostics
@@ -168,8 +170,8 @@ const STATE = {
   MATCHING: "matching"
 };
 
-const ANALYSIS_SCRIPT_VERSION = "analysis-v31-component-versions";
-const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v31_versions";
+const ANALYSIS_SCRIPT_VERSION = "analysis-v32-ramp-comparison";
+const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v32_ramp";
 const MAX_LOG_LINES = 100;
 const DEFAULT_FILTER_MINUTES = 60;
 const DEFAULT_MY_RANK_KEY = "R7";
@@ -180,7 +182,7 @@ function analysisVersionContext() {
     ? document.getElementById("viewerVersion")?.textContent?.trim() || null : null;
   const matchingWave = typeof window !== "undefined" && typeof window.getMatchingWaveVersion === "function"
     ? window.getMatchingWaveVersion() : null;
-  return { predictionLogic: PREDICTION_LOGIC,
+  return { predictionLogic: getPredictionLogic(State.scoringConfig),
     componentVersions: { viewer, matchingWave: matchingWave || null, recorder: recordBridgeVersion } };
 }
 
@@ -2788,7 +2790,8 @@ function saveSendCandidateSnapshot(evaluation, request) {
     id, t: request.requestedAt, e: "candidate",
     logSchemaVersion: ANALYSIS_LOG_SCHEMA_VERSION, scriptVersion: ANALYSIS_SCRIPT_VERSION,
     matchingScriptVersion: MATCHING_SCRIPT_VERSION, trigger: "record-send",
-    predictionLogic: PREDICTION_LOGIC, cmpComparison: evaluation.matchingCmpComparison,
+    predictionLogic: context.predictionLogic, cmpComparison: evaluation.matchingCmpComparison,
+    rampComparison: evaluation.matchingRampComparison,
     evaluationTimeMs: context.evaluationTimeMs, evaluatedAt: context.clickedAtMs,
     evaluationOffsetSec: context.offsetSec,
     viewerTier: snapshot.viewerTier, integratedDataGeneratedAt: snapshot.generatedAt,
@@ -5509,6 +5512,7 @@ function buildMatchingCandidates(
     clickedAtMs,
     evaluationTimeMs,
     offsetSec,
+    predictionLogic: getPredictionLogic(State.scoringConfig),
     scoringConfigSnapshot: State.scoringConfig ? getScoringConfigSnapshot() : null,
     logContext: {
       viewerTier: mapRankKeyToTierKey(State.myRankKey),
@@ -5848,6 +5852,27 @@ function buildMatchingCandidates(
         "global-high-score";
     }
   );
+
+  const legacySelection = [...normalSelected, ...crossBucketSelected, ...wildcardSelected];
+  const rescue = threeGroupPlan && State.scoringConfig.candidateSelection.slotAllocation.prideBandRescueEnabled
+    ? selectPrideBandRescue(scoreEligible, normalSelected, crossBucketSelected, wildcardSelected,
+      mapRankKeyToTierKey(State.myRankKey))
+    : null;
+  resultState.matchingRampComparison = {
+    ...LEGACY_PREDICTION_LOGIC,
+    scope: "same-candidates-and-evaluation",
+    selection: legacySelection.map((p, index) => ({
+      name: p.name, shopname: p.shopname ?? "", rankKey: p.__rankKey, selectionRank: index + 1
+    })),
+    rescue: rescue ? {
+      added: { name: rescue.candidate.name, shopname: rescue.candidate.shopname ?? "", rankKey: rescue.candidate.__rankKey },
+      removed: { name: rescue.victim.name, shopname: rescue.victim.shopname ?? "", rankKey: rescue.victim.__rankKey }
+    } : null
+  };
+  if (rescue) {
+    normalSelected.splice(normalSelected.indexOf(rescue.victim), 1, rescue.candidate);
+    normalSelected.sort((a, b) => getCandidateSlotScore(b) - getCandidateSlotScore(a));
+  }
 
   const finalSelected = [
     ...normalSelected,
@@ -8361,8 +8386,9 @@ function saveCandidateEvent(
       ANALYSIS_LOG_SCHEMA_VERSION,
     scriptVersion: ANALYSIS_SCRIPT_VERSION,
     matchingScriptVersion: MATCHING_SCRIPT_VERSION,
-    predictionLogic: PREDICTION_LOGIC,
+    predictionLogic: State.matchingContext.predictionLogic,
     cmpComparison: State.matchingCmpComparison,
+    rampComparison: State.matchingRampComparison,
 
     e: "candidate",
 

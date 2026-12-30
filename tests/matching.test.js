@@ -58,6 +58,51 @@ function groupPlayer(name, rankKey, score) {
       tierCandidateCount: 1, effectivePhaseScore: 1 } };
 }
 
+test("PRIDE A/B rescue replaces only the weakest higher normal candidate", () => {
+  const m = createMatchingContext().ViewerMatching;
+  assert.equal(m.getPredictionLogic(null), null);
+  assert.equal(m.getPredictionLogic({ candidateSelection: { slotAllocation: {
+    prideBandRescueEnabled: true
+  } } }).version, "1.2");
+  assert.equal(m.getPredictionLogic({ candidateSelection: { slotAllocation: {} } }).version, "1.1");
+  const normal = [
+    ...[1.4, 1.3, 1.2].map((s, i) => ({ ...groupPlayer(`L${i}`, "R6", s), __slotBucket: "lower" })),
+    { ...groupPlayer("same", "R7", 1.1), __slotBucket: "same" },
+    ...[1.5, 1.1, 0.9, 0.8].map((s, i) => ({ ...groupPlayer(`H${i}`, "R8", s), __slotBucket: "higher" }))
+  ];
+  const cross = [groupPlayer("cross", "P_C", 0.5)];
+  const wildcard = [groupPlayer("wild", "R6", 0.5)];
+  const make = (name, rankKey, score, phaseError) => ({
+    ...groupPlayer(name, rankKey, score),
+    __detail: { phaseAnchorType: "last-update", lastUpdateAgeSec: 100,
+      cycleSec: 345, phaseScore: 0.8, phaseError, isPinkManaged: false }
+  });
+  const a = make("A", "P_A", 0.7, 60);
+  const b = make("B", "P_B", 0.75, 35);
+  const candidates = [...normal, ...cross, ...wildcard, a, b];
+  const result = m.selectPrideBandRescue(candidates, normal, cross, wildcard, "R7");
+  assert.equal(result.candidate, b);
+  assert.equal(result.victim.name, "H3");
+  assert.equal(normal.length, 8);
+  assert.equal(m.selectPrideBandRescue(candidates, normal, cross, wildcard, "R6"), null);
+  assert.equal(m.selectPrideBandRescue(candidates, normal, cross, [], "R7"), null);
+  assert.equal(m.selectPrideBandRescue(candidates, normal, [a], wildcard, "R7"), null);
+  assert.equal(m.selectPrideBandRescue(candidates, normal, cross, [b], "R7"), null);
+  b.__detail.isPinkManaged = true;
+  assert.equal(m.selectPrideBandRescue(candidates, normal, cross, wildcard, "R7").candidate, a);
+  a.__detail.phaseError = 60.001;
+  assert.equal(m.selectPrideBandRescue(candidates, normal, cross, wildcard, "R7"), null);
+  a.__detail.phaseError = 0;
+  a.__detail.lastUpdateAgeSec = -1;
+  assert.equal(m.selectPrideBandRescue(candidates, normal, cross, wildcard, "R7"), null);
+  a.__detail.lastUpdateAgeSec = 1;
+  a.__detail.phaseAnchorType = "unavailable";
+  assert.equal(m.selectPrideBandRescue(candidates, normal, cross, wildcard, "R7"), null);
+  a.__detail.phaseAnchorType = "last-update";
+  a.__detail.phaseScore = 0;
+  assert.equal(m.selectPrideBandRescue(candidates, normal, cross, wildcard, "R7"), null);
+});
+
 test("RAMP applies rank-specific RP midranks and recent Yellow boundaries", () => {
   const m = createMatchingContext().ViewerMatching;
   const make = (name, point, age, pink = false) => ({

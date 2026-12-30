@@ -71,7 +71,7 @@ function createBridge() {
     }
   };
   const window = { ViewerApp: app, ViewerMatching: { getCandidateSelectionScore: p => p.score,
-      PREDICTION_LOGIC: { name: "RAMP", version: "1.0" } },
+      getPredictionLogic: () => ({ name: "RAMP", version: "1.0" }) },
     ViewerUtils: { normalize: text => String(text).normalize("NFKC").trim().toLowerCase() },
     innerWidth: 375, addEventListener() {} };
   const document = {
