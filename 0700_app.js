@@ -95,7 +95,9 @@
   const {
     MATCHING_SCRIPT_VERSION,
     LEGACY_PREDICTION_LOGIC,
+    PREVIOUS_PREDICTION_LOGIC,
     getPredictionLogic,
+    isRampRpFreshnessEnabled,
     applyRampScores,
     resolveScoringConfig,
     getScoringConfigSnapshot,
@@ -170,8 +172,8 @@ const STATE = {
   MATCHING: "matching"
 };
 
-const ANALYSIS_SCRIPT_VERSION = "analysis-v32-ramp-comparison";
-const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v32_ramp";
+const ANALYSIS_SCRIPT_VERSION = "analysis-v33-rp-freshness";
+const ANALYSIS_LOG_SCHEMA_VERSION = "slot_area_v33_ramp";
 const MAX_LOG_LINES = 100;
 const DEFAULT_FILTER_MINUTES = 60;
 const DEFAULT_MY_RANK_KEY = "R7";
@@ -556,7 +558,7 @@ const CANDIDATE_TIMING_COLUMNS = [
 ];
 const RAMP_COLUMNS = [
   "rampPoint", "rampPointRankKey", "rampPointStatus", "rampPointPopulation", "rampPointPercentile", "rampPointBoost",
-  "rampRecentYellowBoost", "rampBoost", "rampBaseScore", "rampBaseSlotScore"
+  "rampPointBoostV12", "rampRecentYellowBoost", "rampBoost", "rampBaseScore", "rampBaseSlotScore"
 ];
 const ALL_CANDIDATES_COLUMNS = [
   "globalScoreRank",
@@ -2792,6 +2794,7 @@ function saveSendCandidateSnapshot(evaluation, request) {
     matchingScriptVersion: MATCHING_SCRIPT_VERSION, trigger: "record-send",
     predictionLogic: context.predictionLogic, cmpComparison: evaluation.matchingCmpComparison,
     rampComparison: evaluation.matchingRampComparison,
+    rampPreviousComparison: evaluation.matchingRampPreviousComparison,
     evaluationTimeMs: context.evaluationTimeMs, evaluatedAt: context.clickedAtMs,
     evaluationOffsetSec: context.offsetSec,
     viewerTier: snapshot.viewerTier, integratedDataGeneratedAt: snapshot.generatedAt,
@@ -5699,7 +5702,7 @@ function buildMatchingCandidates(
 
   applyCandidateBattleHistoryBoost(scoredAll, { evaluationTimeMs });
 
-  applyRampScores(scoredAll, mapRankKeyToTierKey(State.myRankKey));
+  applyRampScores(scoredAll, mapRankKeyToTierKey(State.myRankKey), State.scoringConfig);
 
   if (mode !== "preview") {
     applyCandidateAreaPhaseDiagnostics(
@@ -5810,6 +5813,55 @@ function buildMatchingCandidates(
     scope: "same-candidates-and-slot-plan-without-ramp-or-battle-history"
   };
 
+  const describeSelection = selection => selection.map((p, index) => ({
+    name: p.name, shopname: p.shopname ?? "", rankKey: p.__rankKey, selectionRank: index + 1
+  }));
+  const describeRescue = rescue => rescue ? {
+    added: { name: rescue.candidate.name, shopname: rescue.candidate.shopname ?? "", rankKey: rescue.candidate.__rankKey },
+    removed: { name: rescue.victim.name, shopname: rescue.victim.shopname ?? "", rankKey: rescue.victim.__rankKey }
+  } : null;
+  let previousRamp = null;
+  if (isRampRpFreshnessEnabled(State.scoringConfig)) {
+    const previousCandidates = scoreEligible.map(p => {
+      const d = { ...p.__detail };
+      d.rampPointBoost = d.rampPointBoostV12;
+      d.rampBoost = d.rampPointBoost * d.rampRecentYellowBoost;
+      d.slotScore = d.rampBaseSlotScore * d.rampBoost;
+      return { ...p, __detail: d, __score: d.rampBaseScore * d.rampBoost, __slotScore: d.slotScore };
+    });
+    const previousNormal = selectNormalCandidatesBySlots(
+      previousCandidates, slotCounts.normal, slotBucketProbabilities, adjustedSlotPlan.plan,
+      { state: {}, scoringConfig: State.scoringConfig }
+    );
+    const previousCross = selectCrossBucketCandidates(previousCandidates, previousNormal, slotCounts.crossBucket);
+    const previousWildcard = selectWildcardCandidates(
+      previousCandidates, [...previousNormal, ...previousCross], slotCounts.wildcard
+    );
+    const legacy = describeSelection([...previousNormal, ...previousCross, ...previousWildcard]);
+    const rescue = threeGroupPlan
+      ? selectPrideBandRescue(previousCandidates, previousNormal, previousCross, previousWildcard,
+        mapRankKeyToTierKey(State.myRankKey))
+      : null;
+    if (rescue) {
+      previousNormal.splice(previousNormal.indexOf(rescue.victim), 1, rescue.candidate);
+      previousNormal.sort((a, b) => getCandidateSlotScore(b) - getCandidateSlotScore(a));
+    }
+    const selection = [
+      ...previousNormal.map(p => ({ player: p, route: "normal" })),
+      ...previousCross.map(p => ({ player: p, route: "cross" })),
+      ...previousWildcard.map(p => ({ player: p, route: "wildcard" }))
+    ].map(({ player: p, route }, index) => ({
+      name: p.name, shopname: p.shopname ?? "", rankKey: p.__rankKey, selectionRank: index + 1,
+      selectionRoute: route, score: getCandidateSelectionScore(p),
+      slotScore: getCandidateSlotScore(p), crossBucketScore: getCandidateCrossBucketScore(p)
+    }));
+    previousRamp = { legacy, rescue: describeRescue(rescue), selection };
+  }
+  resultState.matchingRampPreviousComparison = previousRamp ? {
+    ...PREVIOUS_PREDICTION_LOGIC, scope: "same-candidates-and-evaluation",
+    selection: previousRamp.selection, rescue: previousRamp.rescue
+  } : null;
+
   const normalSelected =
     selectNormalCandidatesBySlots(
       scoreEligible,
@@ -5861,13 +5913,8 @@ function buildMatchingCandidates(
   resultState.matchingRampComparison = {
     ...LEGACY_PREDICTION_LOGIC,
     scope: "same-candidates-and-evaluation",
-    selection: legacySelection.map((p, index) => ({
-      name: p.name, shopname: p.shopname ?? "", rankKey: p.__rankKey, selectionRank: index + 1
-    })),
-    rescue: rescue ? {
-      added: { name: rescue.candidate.name, shopname: rescue.candidate.shopname ?? "", rankKey: rescue.candidate.__rankKey },
-      removed: { name: rescue.victim.name, shopname: rescue.victim.shopname ?? "", rankKey: rescue.victim.__rankKey }
-    } : null
+    selection: previousRamp ? previousRamp.legacy : describeSelection(legacySelection),
+    rescue: previousRamp ? previousRamp.rescue : describeRescue(rescue)
   };
   if (rescue) {
     normalSelected.splice(normalSelected.indexOf(rescue.victim), 1, rescue.candidate);
@@ -8389,6 +8436,7 @@ function saveCandidateEvent(
     predictionLogic: State.matchingContext.predictionLogic,
     cmpComparison: State.matchingCmpComparison,
     rampComparison: State.matchingRampComparison,
+    rampPreviousComparison: State.matchingRampPreviousComparison,
 
     e: "candidate",
 

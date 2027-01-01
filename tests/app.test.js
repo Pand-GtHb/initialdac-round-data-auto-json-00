@@ -1303,11 +1303,13 @@ test('MW candidate and memo sends save both lists and the full applied evaluatio
   for (const candidate of candidates) {
     assert.equal(candidate.evaluationTimeMs, evaluatedAt);
     assert.equal(candidate.predictionLogic.name, 'RAMP');
-    assert.equal(candidate.predictionLogic.version, '1.2');
+    assert.equal(candidate.predictionLogic.version, '1.3');
     assert.equal(candidate.cmpComparison.name, 'CMP');
     assert.deepEqual(candidate.cmpComparison, evaluation.matchingCmpComparison);
     assert.deepEqual(candidate.rampComparison, evaluation.matchingRampComparison);
     assert.equal(candidate.rampComparison.version, '1.1');
+    assert.deepEqual(candidate.rampPreviousComparison, evaluation.matchingRampPreviousComparison);
+    assert.equal(candidate.rampPreviousComparison.version, '1.2');
     assert.ok(candidate.allCandidatesColumns.includes('rampPoint'));
     assert.ok(candidate.allCandidatesColumns.includes('rampPointStatus'));
     assert.equal(candidate.integratedDataGeneratedAt, generatedAt);
@@ -1373,8 +1375,61 @@ test('RAMP changes live selection while CMP comparison preserves the unboosted r
   }
 });
 
+test('RAMP v1.3 independently logs the exact v1.2 selection and preserves v1.1 comparison', () => {
+  const { app, context, records } = createLoadedDataApp();
+  const now = Date.parse('2026-12-30T13:06:00+09:00');
+  context.document.querySelectorAll = selector =>
+    selector.includes('.ruby-filter:checked') ? [{ value: '7' }] : [];
+  const players = Array.from({ length: 40 }, (_, i) => ({
+    name: `RP_FRESH_${i}`, shopname: 'S', area: '1',
+    point: i < 20 ? 100 + i : i,
+    onlineBattleRankId: context.ViewerDomain.RUBY_ID, starCnt: 7,
+    updateDate: i < 20 ? '2026/12/30 12:43:00' : '2026/12/30 12:48:45'
+  }));
+  app.State.filtered = players;
+  app.State.all = players;
+  app.State.myRankKey = 'R7';
+  const modern = app.buildMatchingCandidates({ mode: 'preview', resultState: {}, evaluationTimeMs: now, clickedAtMs: now });
+  const modernNames = Array.from(modern.matchingList, p => p.name);
+  const previous = modern.matchingRampPreviousComparison;
+  const modernScores = JSON.stringify(modern.matchingScoredAll);
+  assert.equal(modern.matchingContext.predictionLogic.version, '1.3');
+  assert.equal(previous.version, '1.2');
+  assert.equal(previous.selection.length, 10);
+  app.State.scoringConfig.candidateSelection.slotAllocation.rpFreshnessEnabled = false;
+  const prior = app.buildMatchingCandidates({ mode: 'preview', resultState: {}, evaluationTimeMs: now, clickedAtMs: now });
+  assert.equal(prior.matchingContext.predictionLogic.version, '1.2');
+  assert.equal(prior.matchingRampPreviousComparison, null);
+  assert.deepEqual(Array.from(previous.selection, p => p.name), Array.from(prior.matchingList, p => p.name));
+  assert.notDeepEqual(modernNames, Array.from(prior.matchingList, p => p.name));
+  assert.deepEqual(modern.matchingRampComparison, prior.matchingRampComparison);
+  for (let i = 0; i < 10; i++) {
+    const logged = previous.selection[i];
+    const actual = prior.matchingList[i];
+    assert.equal(logged.score, context.ViewerMatching.getCandidateSelectionScore(actual));
+    assert.equal(logged.slotScore, context.ViewerMatching.getCandidateSlotScore(actual));
+    assert.equal(logged.crossBucketScore, context.ViewerMatching.getCandidateCrossBucketScore(actual));
+    assert.equal(logged.selectionRoute, actual.__wildcard ? 'wildcard' : actual.__crossBucket ? 'cross' : 'normal');
+  }
+  assert.equal(JSON.stringify(modern.matchingScoredAll), modernScores);
+  context.window = { parent: {}, getMatchingWaveLogContext: () => ({ evaluation: modern, displayMode: 'predicted' }) };
+  app.sendWaveCandidate(modern.matchingList[0], false, { evaluation: modern, displayMode: 'predicted' });
+  const saved = records.find(record => record.e === 'candidate' && record.trigger === 'record-send');
+  assert.deepEqual(saved.rampPreviousComparison, previous);
+  assert.equal(saved.predictionLogic.version, '1.3');
+  app.State.scoringConfig.candidateSelection.slotAllocation.rpFreshnessEnabled = true;
+  app.buildMatchingCandidates({ mode: 'matching', saveEvent: true, evaluationTimeMs: now, clickedAtMs: now });
+  const liveEvent = records.find(record => record.e === 'candidate' && record.trigger !== 'record-send');
+  app.State.scoringConfig.candidateSelection.slotAllocation.rpFreshnessEnabled = false;
+  app.buildMatchingCandidates({ mode: 'matching', evaluationTimeMs: now, clickedAtMs: now });
+  assert.deepEqual(Array.from(liveEvent.rampPreviousComparison.selection, p => p.name),
+    Array.from(app.State.matchingList, p => p.name));
+  assert.deepEqual(liveEvent.rampComparison, app.State.matchingRampComparison);
+});
+
 test('PRIDE rescue logs v1.1 and disabling it restores exactly the old ten candidates', () => {
   const { app, context, records } = createLoadedDataApp();
+  app.State.scoringConfig.candidateSelection.slotAllocation.rpFreshnessEnabled = false;
   const now = Date.parse('2026-12-30T13:06:00+09:00');
   context.document.querySelectorAll = selector => {
     if (selector.includes('.ruby-filter:checked')) return [6, 7, 8].map(value => ({ value: String(value) }));
@@ -1406,6 +1461,11 @@ test('PRIDE rescue logs v1.1 and disabling it restores exactly the old ten candi
   assert.equal(modernNames.length, 10);
   assert.equal(oldNames.filter(name => !modernNames.includes(name)).length, 1);
   assert.equal(modernNames.filter(name => !oldNames.includes(name)).length, 1);
+  app.State.scoringConfig.candidateSelection.slotAllocation.rpFreshnessEnabled = true;
+  const freshness = app.buildMatchingCandidates({ mode: 'preview', resultState: {}, evaluationTimeMs: now, clickedAtMs: now });
+  assert.deepEqual(Array.from(freshness.matchingRampPreviousComparison.selection, p => p.name), modernNames);
+  assert.deepEqual(freshness.matchingRampPreviousComparison.rescue, modern.matchingRampComparison.rescue);
+  assert.deepEqual(freshness.matchingRampComparison, modern.matchingRampComparison);
   app.State.scoringConfig.candidateSelection.slotAllocation.prideBandRescueEnabled = false;
   const legacy = app.buildMatchingCandidates({ mode: 'preview', resultState: {}, evaluationTimeMs: now, clickedAtMs: now });
   assert.equal(legacy.matchingContext.predictionLogic.version, '1.1');
@@ -1429,6 +1489,7 @@ test('MATCHING sends reuse the candidate event and missing MW evaluations remain
   const candidate = records.find(record => record.e === 'candidate');
   const sends = records.filter(record => record.e === 'record-send' && record.outcome === 'pending');
   assert.deepEqual(candidate.rampComparison, app.State.matchingRampComparison);
+  assert.deepEqual(candidate.rampPreviousComparison, app.State.matchingRampPreviousComparison);
   assert.equal(candidate.yellowCycle, expectedCycle);
   assert.equal(candidate.manualPhase.yellow.pending, 2);
   assert.equal(candidate.areaPhaseDiagnostics, 'computed');
@@ -1569,7 +1630,7 @@ test('analysis events record actual component versions and preserve unknown lega
   const first = records.filter(record => record.e === 'candidate').at(-1);
   assert.deepEqual(JSON.parse(JSON.stringify(first.componentVersions)),
     { viewer: 'VAV-g', matchingWave: 'MW013-e', recorder: 'V013-b' });
-  assert.deepEqual(JSON.parse(JSON.stringify(first.predictionLogic)), { name: 'RAMP', version: '1.2' });
+  assert.deepEqual(JSON.parse(JSON.stringify(first.predictionLogic)), { name: 'RAMP', version: '1.3' });
   receive({ type: 'snapshot', id: '2', payload });
   app.showMatchingCandidates({ mode: 'matching', saveEvent: true, push: false });
   const legacy = records.filter(record => record.e === 'candidate').at(-1);
@@ -2515,8 +2576,8 @@ test('saved shadow diagnostics and timing logs do not change production candidat
     assert.equal(record.scoringConfigSnapshot.effective.candidateSelection.areaBoost.recentMatch.weight, 0);
     assert.equal(Object.hasOwn(record, 'softmaxBacktest'), false);
     assert.equal(record.analysisDiagnostics.storageCoverage.complete, true);
-    assert.equal(record.logSchemaVersion, 'slot_area_v32_ramp');
-    assert.deepEqual(record.predictionLogic, { name: 'RAMP', version: '1.2' });
+    assert.equal(record.logSchemaVersion, 'slot_area_v33_ramp');
+    assert.deepEqual(record.predictionLogic, { name: 'RAMP', version: '1.3' });
     const notes = record.scoringConfigSnapshot.effective.meta.parameterNotes;
     assert.ok(notes.predictionLogic.startsWith(`${record.predictionLogic.name} v${record.predictionLogic.version}。`));
     assert.ok(notes.candidateTimingLogs.includes('pink-last-match'));
@@ -2840,7 +2901,7 @@ test('exportTodayViewerLogsAsJSON uses active LogDB and exports candidateEvents'
   assert.equal(parsed.scoringConfigSnapshot.effective.candidateSelection.slots.normal, 8);
   assert.equal(parsed.scriptVersion, ViewerApp.ANALYSIS_SCRIPT_VERSION);
   assert.equal(parsed.matchingScriptVersion, ViewerMatching.MATCHING_SCRIPT_VERSION);
-  assert.deepEqual(parsed.predictionLogic, { name: 'RAMP', version: '1.2' });
+  assert.deepEqual(parsed.predictionLogic, { name: 'RAMP', version: '1.3' });
   assert.ok('viewer' in parsed.componentVersions);
   assert.ok('matchingWave' in parsed.componentVersions);
   assert.ok('recorder' in parsed.componentVersions);
@@ -3322,7 +3383,7 @@ test('candidate logs preserve numeric Phase, AREA, matchup and selection feature
 });
 test('Startup record carries versions and checksums', async () => {
   const record = await ViewerApp.buildStartupRecord();
-  assert.equal(record.logSchemaVersion, 'slot_area_v32_ramp');
+  assert.equal(record.logSchemaVersion, 'slot_area_v33_ramp');
   assert.ok(record.scriptVersion);
   assert.ok(record.matchingScriptVersion);
   assert.ok('configChecksum' in record);

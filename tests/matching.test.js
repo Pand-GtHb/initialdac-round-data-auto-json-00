@@ -148,6 +148,60 @@ test("RAMP applies rank-specific RP midranks and recent Yellow boundaries", () =
   assert.equal(invalid.__detail.rampRecentYellowBoost, 1);
 });
 
+test("RAMP v1.3 removes only stale Yellow RP boosts and preserves v1.2 otherwise", () => {
+  const m = createMatchingContext().ViewerMatching;
+  const config = m.resolveScoringConfig(JSON.parse(fs.readFileSync(
+    path.join(__dirname, "..", "scoring_config.json"), "utf8")));
+  const make = (name, age, overrides = {}) => ({
+    ...groupPlayer(name, "R7", 1), point: 100,
+    __detail: { ...groupPlayer(name, "R7", 1).__detail, phaseAnchorType: "last-update",
+      phaseError: 90, lastUpdateAgeSec: age, isPinkManaged: false, ...overrides }
+  });
+  const players = [
+    make("before", 1199.999), make("boundary", 1200), make("after", 1200.001),
+    make("pink", 2000, { isPinkManaged: true }), make("missing", null),
+    make("invalid", NaN), make("future", -1), make("unknown-anchor", 2000, { phaseAnchorType: "unavailable" }),
+    make("recent", 120), { ...make("low", 2000), point: 1 },
+    { ...make("missing-rp", 2000), point: null }
+  ];
+  m.applyRampScores(players, "R7", config);
+  const byName = name => players.find(p => p.name === name);
+  for (const name of ["before", "boundary", "pink", "missing", "invalid", "future", "unknown-anchor", "recent"]) {
+    assert.equal(byName(name).__detail.rampPointBoost, 1.2, name);
+  }
+  assert.equal(byName("after").__detail.rampPointBoostV12, 1.2);
+  assert.equal(byName("after").__detail.rampPointBoost, 1);
+  assert.equal(byName("after").__score, 1);
+  assert.equal(byName("after").__slotScore, 1);
+  assert.equal(m.getCandidateCrossBucketScore(byName("after")), 0.5);
+  assert.equal(byName("low").__detail.rampPointBoostV12, 1);
+  assert.equal(byName("missing-rp").__detail.rampPointBoostV12, 1);
+  assert.equal(byName("recent").__detail.rampBoost, 1.44);
+
+  const r6 = Array.from({ length: 4 }, (_, i) => ({ ...make(`r6-${i}`, 1201), point: i }));
+  m.applyRampScores(r6, "R6", config);
+  assert.equal(r6[3].__detail.rampPointBoostV12, 1.2);
+  assert.equal(r6[3].__detail.rampPointBoost, 1);
+  const r8 = Array.from({ length: 4 }, (_, i) => ({ ...make(`r8-${i}`, 1201), point: i }));
+  m.applyRampScores(r8, "R8", config);
+  assert.equal(r8[3].__detail.rampBoost, 1);
+
+  const legacyConfig = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "scoring_config.json"), "utf8"));
+  delete legacyConfig.candidateSelection.slotAllocation.rpFreshnessEnabled;
+  const legacy = m.resolveScoringConfig(legacyConfig);
+  assert.equal(legacy.candidateSelection.slotAllocation.rpFreshnessEnabled, false);
+  assert.equal(m.getPredictionLogic(legacy).version, "1.2");
+  assert.equal(m.getPredictionLogic(config).version, "1.3");
+  const oldPlayers = Array.from({ length: 4 }, (_, i) => ({ ...make(`old-${i}`, 1201), point: i }));
+  m.applyRampScores(oldPlayers, "R7", legacy);
+  assert.equal(oldPlayers[3].__detail.rampPointBoost, 1.2);
+  legacyConfig.candidateSelection.slotAllocation.rpFreshnessEnabled = "true";
+  assert.throws(() => m.resolveScoringConfig(legacyConfig), /rpFreshnessEnabled/);
+  config.candidateSelection.slotAllocation.prideBandRescueEnabled = false;
+  assert.equal(m.getPredictionLogic(config).version, "1.1");
+  assert.equal(m.getScoringConfigSnapshot(config).effective.candidateSelection.slotAllocation.rpFreshnessEnabled, false);
+});
+
 test("PRIDE slot scoring handles a large reference population without argument overflow", () => {
   const m = createMatchingContext().ViewerMatching;
   const references = Array.from({ length: 150000 }, (_, i) => ({

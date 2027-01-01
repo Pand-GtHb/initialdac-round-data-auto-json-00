@@ -13,14 +13,22 @@
   const mapRankKeyToTierKey = ViewerDomain.mapRankKeyToTierKey || (k => k?.startsWith?.("P_") ? "PRIDE" : k);
   const R6_PRIDE_FREQUENCY_STORAGE_KEY = ViewerPersistence.R6_PRIDE_FREQUENCY_STORAGE_KEY || "viewer_r6_pride_frequency_ledger";
   const LOG_STORAGE_LIMITS = ViewerPersistence.LOG_STORAGE_LIMITS || { copyEvents: 50 };
-  const MATCHING_SCRIPT_VERSION = "matching-policy-v18-pride-rescue";
-  const PREDICTION_LOGIC = Object.freeze({ name: "RAMP", version: "1.2" });
+  const MATCHING_SCRIPT_VERSION = "matching-policy-v19-rp-freshness";
+  const PREDICTION_LOGIC = Object.freeze({ name: "RAMP", version: "1.3" });
+  const PREVIOUS_PREDICTION_LOGIC = Object.freeze({ name: "RAMP", version: "1.2" });
   const LEGACY_PREDICTION_LOGIC = Object.freeze({ name: "RAMP", version: "1.1" });
+
+  function isRampRpFreshnessEnabled(config) {
+    const allocation = config?.candidateSelection?.slotAllocation;
+    return Boolean(allocation?.rpFreshnessEnabled && allocation.prideBandRescueEnabled &&
+      allocation.threeGroupEnabled);
+  }
 
   function getPredictionLogic(config) {
     if (!config) return null;
+    if (isRampRpFreshnessEnabled(config)) return PREDICTION_LOGIC;
     return config.candidateSelection?.slotAllocation?.prideBandRescueEnabled
-      ? PREDICTION_LOGIC : LEGACY_PREDICTION_LOGIC;
+      ? PREVIOUS_PREDICTION_LOGIC : LEGACY_PREDICTION_LOGIC;
   }
 
   const HISTORICAL_RELIABILITY_K = 100;
@@ -91,6 +99,7 @@
           threeGroupEnabled: false,
           threeGroupDiversityGapThreshold: 0.12,
           prideBandRescueEnabled: false,
+          rpFreshnessEnabled: false,
           prideBandPriorExponent: DEFAULT_PRIDE_BAND_PRIOR_EXPONENT,
           prideBandDiversityGapThreshold: DEFAULT_PRIDE_BAND_DIVERSITY_GAP_THRESHOLD,
           r6PridePopulationThreshold: R6_PRIDE_POPULATION_THRESHOLD,
@@ -219,6 +228,7 @@
   function getScoringConfigSnapshot(config = getState()?.scoringConfig) {
     if (!config) throw new Error("Scoring configuration is not loaded");
     const effective = JSON.parse(JSON.stringify(config));
+    effective.candidateSelection.slotAllocation.rpFreshnessEnabled = isRampRpFreshnessEnabled(config);
     effective.phase.yellow.weight = Math.min(effective.phase.yellow.weight, effective.phase.yellowMaxWeight);
     const recent = effective.candidateSelection.areaBoost.recentMatch;
     if (!recent.enabled) recent.weight = 0;
@@ -958,7 +968,7 @@
     );
   }
 
-  function applyRampScores(candidates, viewerTier) {
+  function applyRampScores(candidates, viewerTier, config = null) {
     const groups = new Map();
     for (const player of candidates) {
       const raw = player.point;
@@ -1001,6 +1011,10 @@
     }
     for (const player of candidates) {
       const d = player.__detail;
+      d.rampPointBoostV12 = d.rampPointBoost;
+      if (isRampRpFreshnessEnabled(config) && !d.isPinkManaged &&
+          d.phaseAnchorType === "last-update" && Number.isFinite(d.lastUpdateAgeSec) &&
+          d.lastUpdateAgeSec > 1200) d.rampPointBoost = 1;
       if (viewerTier === "R7" && !d.isPinkManaged &&
           Number.isFinite(d.lastUpdateAgeSec) && d.lastUpdateAgeSec >= 0 &&
           d.lastUpdateAgeSec <= 120) d.rampRecentYellowBoost = 1.2;
@@ -2479,7 +2493,9 @@
   const ViewerMatching = {
     MATCHING_SCRIPT_VERSION,
     PREDICTION_LOGIC,
+    PREVIOUS_PREDICTION_LOGIC,
     LEGACY_PREDICTION_LOGIC,
+    isRampRpFreshnessEnabled,
     getPredictionLogic,
     applyRampScores,
     SCORING_POLICY_COMPARISONS,

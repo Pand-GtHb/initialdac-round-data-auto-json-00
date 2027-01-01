@@ -1,9 +1,9 @@
 {
   "meta": {
     "schemaVersion": 1,
-    "version": "scoring_config_v49_ramp",
+    "version": "scoring_config_v50_ramp",
     "parameterNotes": {
-      "predictionLogic": "RAMP v1.2。v1.1のRP・更新直後補正を維持し、R7の10候補にPRIDE A・Bがいない場合、有効なLastUpdateを持ちPhase差60秒以内の同帯候補から通常スコア最大1人を上位通常枠の最下位と入れ替える。cross・wildcardはそのまま。prideBandRescueEnabled=falseでv1.1に戻す。v1.1の同一評価の候補をrampComparisonに、従来のCMP v1.0をcmpComparisonに記録。",
+      "predictionLogic": "RAMP v1.3。v1.2のPRIDE救済を維持し、有効なLastUpdateから評価時刻まで20分超のYellowはRPの1.2倍補正を外す。PinkとLastUpdateが不明・無効・未来の候補は従来どおり。更新直後補正は維持。rpFreshnessEnabled=falseでv1.2に戻す。省略時はfalseで、3群またはPRIDE救済を無効にした場合も適用しない。同一評価で再選出したv1.2をrampPreviousComparison、v1.1をrampComparison、CMP v1.0をcmpComparisonに記録。",
       "threeGroup": "threeGroupEnabled=trueのR6/R7は同格非拡張3群。R6下R1～R5/同R6/上R7・R8へ4/2/2枠、PRIDEは通常群外。R7下R1～R6/同R7/上R8・PRIDEへ3/1/4枠。群内は既存slotScore順、R7上位だけthreeGroupDiversityGapThreshold=0.12で未選出帯への機会を設ける。R8も別帯。固定帯保証なし。容量不足は通常対象群の残候補からスコア順補充。cross1/wild1は全pool対象を維持。R6/R7は人口枠移動・R6 PRIDE通常credit増枠を適用しない。R8以下その他自ランクは従来方式・8%帯多様性を維持。設定省略時はthreeGroupEnabled=falseで旧方式。ログslotBucket/slotRankは3群方式のとき群名/群内順位、PRIDE除外はoutside-normal/null。ランクはrankKeyで保持し、AREA集計のランク区分は変更しない。",
       "validation": "schemaVersion=1。未指定項目は既定値で補完し、型・範囲・枠数合計10・未定義の設定名を読込時に検証。不正設定は通知して読込を中断する。",
       "effectiveValues": "予測ログのscoringConfigSnapshotにversionと既定値補完後の設定を保存。phase.yellow.weightはyellowMaxWeight適用後、recentMatch.weightは無効時0を記録。",
@@ -43,6 +43,7 @@
       "threeGroupEnabled": true,
       "threeGroupDiversityGapThreshold": 0.12,
       "prideBandRescueEnabled": true,
+      "rpFreshnessEnabled": true,
       "r6PridePopulationThreshold": 0.4,
       "prideBandPriorExponent": 0.5,
       "prideBandDiversityGapThreshold": 0.08,
